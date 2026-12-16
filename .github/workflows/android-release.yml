@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - '*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and upload (e.g. 16.1)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -20,7 +26,8 @@ jobs:
     - name: Validate tag and determine release type
       id: release
       run: |
-        TAG="${{ github.ref_name }}"
+        TAG="${{ inputs.tag || github.ref_name }}"
+        echo "tag=${TAG}" >> $GITHUB_OUTPUT
         if [[ "${TAG}" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
           echo "Stable release: ${TAG}"
           echo "preview=false" >> $GITHUB_OUTPUT
@@ -36,7 +43,7 @@ jobs:
       if: steps.release.outputs.preview == 'true'
       env:
         GH_TOKEN: ${{ github.token }}
-      run: gh release edit ${{ github.ref_name }} --prerelease --latest=false
+      run: gh release edit ${{ steps.release.outputs.tag }} --prerelease --latest=false
     
     - name: Set up JDK 25
       uses: actions/setup-java@v5
@@ -62,7 +69,7 @@ jobs:
         echo "gpr.user=${GH_USER}" >> local.properties
         echo "gpr.key=${GH_KEY}" >> local.properties
         echo "VERSION_CODE=${{ github.run_number }}" >> local.properties
-        echo "VERSION_NAME=${{ github.ref_name }}" >> local.properties
+        echo "VERSION_NAME=${{ steps.release.outputs.tag }}" >> local.properties
 
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
@@ -74,38 +81,22 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh release view ${{ github.ref_name }} --json body --jq .body > app/build/release-notes
-        python3 .scripts/generate-manifest.py app/manifest-template.json app/build/manifest.json '${{ github.ref_name }}' '${{ github.run_number }}' app/build/release-notes
+        gh release view ${{ steps.release.outputs.tag }} --json body --jq .body > app/build/release-notes
+        python3 .scripts/generate-manifest.py app/manifest-template.json app/build/manifest.json '${{ steps.release.outputs.tag }}' '${{ github.run_number }}' app/build/release-notes
 
-    - name: Upload APK to release
-      uses: svenstaro/upload-release-action@v2
-      with:
-        repo_name: ${{ github.repository }}
-        repo_token: ${{ github.token }}
-        file: app/build/outputs/apk/release/ki2-release.apk
-        asset_name: ki2-release.apk
-        overwrite: true
-
-    - name: Upload Icon to release
-      uses: svenstaro/upload-release-action@v2
-      with:
-        repo_name: ${{ github.repository }}
-        repo_token: ${{ github.token }}
-        file: app/src/main/res/drawable/ic_icon.png
-        asset_name: icon.png
-        overwrite: true
-
-    - name: Upload Manifest to release
-      uses: svenstaro/upload-release-action@v2
-      with:
-        repo_name: ${{ github.repository }}
-        repo_token: ${{ github.token }}
-        file: app/build/manifest.json
-        asset_name: manifest.json
-        overwrite: true
+    - name: Upload assets to release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        cp app/src/main/res/drawable/ic_icon.png app/build/icon.png
+        gh release upload "${{ steps.release.outputs.tag }}" \
+          app/build/outputs/apk/release/ki2-release.apk \
+          app/build/icon.png \
+          app/build/manifest.json \
+          --clobber --repo "${{ github.repository }}"
 
     - name: Mark release as latest
       if: steps.release.outputs.preview == 'false'
       env:
         GH_TOKEN: ${{ github.token }}
-      run: gh release edit ${{ github.ref_name }} --prerelease=false --latest
+      run: gh release edit ${{ steps.release.outputs.tag }} --prerelease=false --latest
