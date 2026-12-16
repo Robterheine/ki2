@@ -95,7 +95,7 @@
     <string name="text_update_complete">Update complete</string>
     <string name="text_update_complete_restart">Update complete, please restart Karoo</string>
     <string name="text_ki2_updated">Ki2 updated</string>
-    <string name="text_report_problems">Report problems at:\nhttps://github.com/valterc/ki2</string>
+    <string name="text_report_problems">Report problems at:\nhttps://github.com/Robterheine/ki2</string>
     <string name="text_check_for_updates">Check for updates</string>
     <string name="text_on_latest_version">You have the latest version available.</string>
     <string name="text_unable_to_update">Unable to update.</string>

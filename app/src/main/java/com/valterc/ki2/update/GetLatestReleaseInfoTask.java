@@ -24,8 +24,8 @@ import timber.log.Timber;
 
 public class GetLatestReleaseInfoTask implements Callable<ReleaseInfo> {
 
-    public static final String URL_LATEST_RELEASE = "https://api.github.com/repos/valterc/ki2/releases/latest";
-    public static final String URL_RELEASES = "https://api.github.com/repos/valterc/ki2/releases?per_page=30";
+    public static final String URL_LATEST_RELEASE = "https://api.github.com/repos/Robterheine/ki2/releases/latest";
+    public static final String URL_RELEASES = "https://api.github.com/repos/Robterheine/ki2/releases?per_page=30";
     public static final String KEY_ASSETS = "assets";
     public static final String KEY_DESCRIPTION = "body";
     public static final String KEY_DRAFT = "draft";

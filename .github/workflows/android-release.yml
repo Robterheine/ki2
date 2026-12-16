@@ -5,6 +5,10 @@ on:
     tags:
       - '*'
 
+permissions:
+  contents: write
+  packages: read
+
 jobs:
   build:
 
@@ -46,11 +50,11 @@ jobs:
         ANDROID_RELEASE_KEY_BASE64: ${{ secrets.ANDROID_RELEASE_KEY_BASE64 }}
         ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
         ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
-        GH_USER: ${{ secrets.GH_USER }}
-        GH_KEY: ${{ secrets.GH_KEY }}
+        GH_USER: ${{ secrets.GH_USER || github.actor }}
+        GH_KEY: ${{ secrets.GH_KEY || github.token }}
       run: |
         echo "<?xml version=\"1.0\" encoding=\"utf-8\"?><resources><string name=\"network_key\" translatable=\"false\">${{ secrets.S_NETWORK_KEY }}</string></resources>" > app/src/main/res/values/secrets.xml
-        echo ${ANDROID_RELEASE_KEY_BASE64} | base64 -d > app/release-application-key
+        printf '%s' "${ANDROID_RELEASE_KEY_BASE64}" | base64 -d > app/release-application-key
         echo "RELEASE_STORE_FILE=release-application-key" >> local.properties
         echo "RELEASE_STORE_PASSWORD=${ANDROID_RELEASE_KEY_PASSWORD}" >> local.properties
         echo "RELEASE_KEY_ALIAS=${ANDROID_RELEASE_KEY_ALIAS}" >> local.properties
@@ -76,7 +80,7 @@ jobs:
     - name: Upload APK to release
       uses: svenstaro/upload-release-action@v2
       with:
-        repo_name: valterc/ki2
+        repo_name: ${{ github.repository }}
         repo_token: ${{ github.token }}
         file: app/build/outputs/apk/release/ki2-release.apk
         asset_name: ki2-release.apk
@@ -85,7 +89,7 @@ jobs:
     - name: Upload Icon to release
       uses: svenstaro/upload-release-action@v2
       with:
-        repo_name: valterc/ki2
+        repo_name: ${{ github.repository }}
         repo_token: ${{ github.token }}
         file: app/src/main/res/drawable/ic_icon.png
         asset_name: icon.png
@@ -94,7 +98,7 @@ jobs:
     - name: Upload Manifest to release
       uses: svenstaro/upload-release-action@v2
       with:
-        repo_name: valterc/ki2
+        repo_name: ${{ github.repository }}
         repo_token: ${{ github.token }}
         file: app/build/manifest.json
         asset_name: manifest.json
