@@ -249,6 +249,7 @@ public class BluetoothHidMediaController {
         return result;
     }
 
+    @SuppressLint("MissingPermission")
     public void setTargetDeviceAddress(@Nullable String macAddress) {
         String normalized = (macAddress == null || macAddress.trim().isEmpty() || "auto".equalsIgnoreCase(macAddress.trim()))
                 ? null
