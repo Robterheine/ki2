@@ -17,6 +17,8 @@ import com.valterc.ki2.R;
 import com.valterc.ki2.data.connection.ConnectionDataInfo;
 import com.valterc.ki2.data.device.DeviceId;
 import com.valterc.ki2.data.device.DeviceType;
+import com.valterc.ki2.data.info.DataInfo;
+import com.valterc.ki2.data.info.DataType;
 import com.valterc.ki2.data.lights.BikeLightCommand;
 import com.valterc.ki2.data.lights.BikeLightInfo;
 import com.valterc.ki2.data.preferences.device.DevicePreferencesView;
@@ -133,7 +135,12 @@ public class BikeLightAndExtensionHandler {
         if (current == null || disposed || deviceId == null || deviceId.getDeviceType() != DeviceType.ANT_BIKE_LIGHT) {
             return;
         }
-        BikeLightInfo lightInfo = info != null ? info.getBikeLightInfo() : null;
+        DataInfo dataInfo = (info != null && info.getDataMap() != null)
+                ? info.getDataMap().get(DataType.BIKE_LIGHT)
+                : null;
+        BikeLightInfo lightInfo = (dataInfo != null && dataInfo.getValue() instanceof BikeLightInfo)
+                ? (BikeLightInfo) dataInfo.getValue()
+                : null;
         if (lightInfo == null || !lightInfo.isConfirmed()) {
             return;
         }

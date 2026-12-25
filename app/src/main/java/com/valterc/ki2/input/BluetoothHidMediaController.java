@@ -70,6 +70,7 @@ public class BluetoothHidMediaController {
     private final Object stateLock = new Object();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService callbackExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean disposed;
     private final Executor safeCallbackExecutor = command -> {
         if (disposed || callbackExecutor.isShutdown()) {
             return;
@@ -81,7 +82,6 @@ public class BluetoothHidMediaController {
         }
     };
 
-    private volatile boolean disposed;
     private boolean started;
     private boolean appRegistered;
     private boolean keyPressActive;
@@ -119,7 +119,7 @@ public class BluetoothHidMediaController {
                     } else {
                         connectToBondedPhoneLocked();
                     }
-                } catch (SecurityException | RuntimeException e) {
+                } catch (RuntimeException e) {
                     Timber.w(e, "Unable to initiate Bluetooth HID host connection on app status change");
                 }
             }
@@ -136,7 +136,7 @@ public class BluetoothHidMediaController {
                         if (proxy != null && device != null && hasBluetoothConnectPermission(context)) {
                             try {
                                 proxy.disconnect(device);
-                            } catch (SecurityException | RuntimeException ignored) {
+                            } catch (RuntimeException ignored) {
                                 // Ignore disconnect error
                             }
                         }
@@ -181,7 +181,7 @@ public class BluetoothHidMediaController {
                 boolean registered = false;
                 try {
                     registered = hidProxy.registerApp(sdpSettings, null, null, safeCallbackExecutor, hidCallback);
-                } catch (SecurityException | RuntimeException e) {
+                } catch (RuntimeException e) {
                     Timber.w(e, "Unable to register Bluetooth HID media app");
                 }
 
@@ -243,7 +243,7 @@ public class BluetoothHidMediaController {
                 }
             }
             result.sort(Comparator.comparing(BluetoothDevice::getAddress));
-        } catch (SecurityException | RuntimeException e) {
+        } catch (RuntimeException e) {
             Timber.w(e, "Unable to list bonded Bluetooth phone candidates");
         }
         return result;
@@ -267,7 +267,7 @@ public class BluetoothHidMediaController {
                 if (proxy != null && hasBluetoothConnectPermission(context)) {
                     try {
                         proxy.disconnect(current);
-                    } catch (SecurityException | RuntimeException ignored) {
+                    } catch (RuntimeException ignored) {
                         // Ignore disconnect failure
                     }
                 }
@@ -306,7 +306,7 @@ public class BluetoothHidMediaController {
                     started = false;
                     Timber.w("Bluetooth getProfileProxy(HID_DEVICE) returned false");
                 }
-            } catch (SecurityException | RuntimeException e) {
+            } catch (RuntimeException e) {
                 started = false;
                 Timber.w(e, "Unable to acquire Bluetooth HID profile proxy");
             }
@@ -331,7 +331,7 @@ public class BluetoothHidMediaController {
                 if (wasKeyPressed && host != null && appRegistered && hasBluetoothConnectPermission(context)) {
                     try {
                         proxy.sendReport(host, REPORT_ID, new byte[]{0});
-                    } catch (SecurityException | RuntimeException e) {
+                    } catch (RuntimeException e) {
                         Timber.w(e, "Unable to flush HID key release during stop");
                     }
                 }
@@ -340,7 +340,7 @@ public class BluetoothHidMediaController {
                     if (appRegistered && hasBluetoothConnectPermission(context)) {
                         proxy.unregisterApp();
                     }
-                } catch (SecurityException | RuntimeException e) {
+                } catch (RuntimeException e) {
                     Timber.w(e, "Error unregistering Bluetooth HID media app");
                 }
 
@@ -388,7 +388,7 @@ public class BluetoothHidMediaController {
                     mainHandler.postDelayed(releaseKeyRunnable, KEY_RELEASE_DELAY_MS);
                     return true;
                 }
-            } catch (SecurityException | RuntimeException e) {
+            } catch (RuntimeException e) {
                 Timber.w(e, "Unable to send Bluetooth HID media key");
             }
 
@@ -409,7 +409,7 @@ public class BluetoothHidMediaController {
             boolean sent = false;
             try {
                 sent = activeProxy.sendReport(activeHost, REPORT_ID, new byte[]{0});
-            } catch (SecurityException | RuntimeException e) {
+            } catch (RuntimeException e) {
                 Timber.w(e, "Unable to send HID key release (attempt %d)", attempt + 1);
             }
 
@@ -477,7 +477,7 @@ public class BluetoothHidMediaController {
             BluetoothDevice chosen = candidates.get(autoCandidateCursor % candidates.size());
             autoCandidateCursor = (autoCandidateCursor + 1) % candidates.size();
             proxy.connect(chosen);
-        } catch (SecurityException | RuntimeException e) {
+        } catch (RuntimeException e) {
             Timber.w(e, "Unable to connect Bluetooth HID media remote to bonded phone");
         }
     }
@@ -492,7 +492,7 @@ public class BluetoothHidMediaController {
                 return targetDeviceAddress.equalsIgnoreCase(device.getAddress());
             }
             return isPhoneCandidate(device);
-        } catch (SecurityException | RuntimeException e) {
+        } catch (RuntimeException e) {
             return false;
         }
     }

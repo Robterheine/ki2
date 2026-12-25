@@ -9,7 +9,7 @@ import com.valterc.ki2.data.preferences.PreferencesView;
 public class SlimLightOverlayView extends SlimOverlayView {
 
     public SlimLightOverlayView(Context context, PreferencesView preferences, View view) {
-        super(ki2Context, preferences, view);
+        super(context, preferences, view);
 
         getViewHolder().getOverlayView().setBackgroundColor(getContext().getColor(R.color.hh_black_dark));
         getViewHolder().getSlimGearsView().setGearColor(getContext().getColor(R.color.white));

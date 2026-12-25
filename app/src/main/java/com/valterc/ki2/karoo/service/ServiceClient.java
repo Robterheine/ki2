@@ -101,7 +101,9 @@ public class ServiceClient {
         handler.postDelayed(rebindRunnable, TIME_MS_ATTEMPT_REBIND);
     }
 
-    private final Runnable rebindRunnable = () -> {
+    private final Runnable rebindRunnable = this::attemptRebind;
+
+    private void attemptRebind() {
         if (!disposed && service == null) {
             Timber.w("Attempting to re-bind to service");
             try {
@@ -111,7 +113,7 @@ public class ServiceClient {
             }
             attemptBindToService();
         }
-    };
+    }
 
     private IKi2Service service;
     private volatile boolean disposed;
