@@ -7,9 +7,6 @@ import com.valterc.ki2.data.device.DeviceId
 import com.valterc.ki2.data.preferences.PreferencesView
 import com.valterc.ki2.data.preferences.device.DevicePreferencesView
 import com.valterc.ki2.data.shifting.ShiftingInfo
-import com.valterc.ki2.data.switches.SwitchSide
-import com.valterc.ki2.data.switches.WirelessSwitchBatteryLevel
-import com.valterc.ki2.data.switches.WirelessSwitchesInfo
 import com.valterc.ki2.karoo.Ki2ExtensionContext
 import com.valterc.ki2.karoo.datatypes.Ki2DataType
 import com.valterc.ki2.karoo.shifting.ShiftingGearingHelper
@@ -62,8 +59,6 @@ class ShiftingDevice(
     private var connectionInfo: ConnectionInfo? = null
     private var batteryStatus: BatteryStatus? = null
     private var batteryInfo: BatteryInfo? = null
-    @Volatile
-    private var wirelessSwitchesInfo: WirelessSwitchesInfo? = null
 
     private val lock: ReentrantLock = ReentrantLock()
     private var timestampLastEmittedDataPoints: Instant? = null
@@ -158,21 +153,6 @@ class ShiftingDevice(
                 emitDataPoints(emitter)
             }
 
-        val wirelessSwitchesListener =
-            BiConsumer<DeviceId, WirelessSwitchesInfo> { deviceId: DeviceId, wirelessSwitchesInfo: WirelessSwitchesInfo ->
-                if (this@ShiftingDevice.deviceId != deviceId) {
-                    return@BiConsumer
-                }
-
-                lock.withLock {
-                    if (this.wirelessSwitchesInfo == wirelessSwitchesInfo) {
-                        return@withLock
-                    }
-                    this.wirelessSwitchesInfo = wirelessSwitchesInfo
-                    emitDataPoints(emitter)
-                }
-            }
-
         val shiftingInfoListener =
             BiConsumer<DeviceId, ShiftingInfo> { deviceId: DeviceId, shiftingInfo: ShiftingInfo ->
                 if (this@ShiftingDevice.deviceId != deviceId) {
@@ -199,9 +179,6 @@ class ShiftingDevice(
             )
             extensionContext.serviceClient.registerUnfilteredBatteryInfoWeakListener(
                 batteryInfoListener
-            )
-            extensionContext.serviceClient.registerUnfilteredWirelessSwitchesWeakListener(
-                wirelessSwitchesListener
             )
             extensionContext.serviceClient.registerUnfilteredShiftingInfoWeakListener(
                 shiftingInfoListener
@@ -232,9 +209,6 @@ class ShiftingDevice(
             )
             extensionContext.serviceClient.unregisterUnfilteredBatteryInfoWeakListener(
                 batteryInfoListener
-            )
-            extensionContext.serviceClient.unregisterUnfilteredWirelessSwitchesWeakListener(
-                wirelessSwitchesListener
             )
             extensionContext.serviceClient.unregisterUnfilteredShiftingInfoWeakListener(
                 shiftingInfoListener
@@ -338,8 +312,6 @@ class ShiftingDevice(
             fieldMap[Ki2DataType.Field.DI2_BATTERY] = batteryInfo.value.toDouble()
         }
 
-        addSwitchBatteryFields(fieldMap, wirelessSwitchesInfo)
-
         fieldMap[Ki2DataType.Field.DI2_SHIFTING_MODE] =
             shiftingGearingHelper.shiftingMode.value.toDouble()
 
@@ -374,31 +346,5 @@ class ShiftingDevice(
                 )
             )
         )
-    }
-
-    companion object {
-        internal fun addSwitchBatteryFields(
-            fieldMap: MutableMap<String, Double>,
-            wirelessSwitchesInfo: WirelessSwitchesInfo?
-        ) {
-            if (wirelessSwitchesInfo == null) {
-                return
-            }
-
-            val lowestLevel = wirelessSwitchesInfo.lowestBatteryLevel
-            if (lowestLevel != WirelessSwitchBatteryLevel.UNKNOWN) {
-                fieldMap[Ki2DataType.Field.DI2_SWITCH_BATTERY] = lowestLevel.value.toDouble()
-            }
-
-            val leftLevel = wirelessSwitchesInfo.getLowestBatteryLevel(SwitchSide.LEFT)
-            if (leftLevel != WirelessSwitchBatteryLevel.UNKNOWN) {
-                fieldMap[Ki2DataType.Field.DI2_SWITCH_BATTERY_LEFT] = leftLevel.value.toDouble()
-            }
-
-            val rightLevel = wirelessSwitchesInfo.getLowestBatteryLevel(SwitchSide.RIGHT)
-            if (rightLevel != WirelessSwitchBatteryLevel.UNKNOWN) {
-                fieldMap[Ki2DataType.Field.DI2_SWITCH_BATTERY_RIGHT] = rightLevel.value.toDouble()
-            }
-        }
     }
 }
