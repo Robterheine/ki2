@@ -52,7 +52,9 @@ public class BikeLightAndExtensionHandler {
 
     private final BiConsumer<DeviceId, ConnectionDataInfo> connectionDataInfoListener = this::onConnectionDataInfo;
 
-    private final Runnable confirmationTimeoutRunnable = () -> {
+    private final Runnable confirmationTimeoutRunnable = this::onConfirmationTimeout;
+
+    private void onConfirmationTimeout() {
         PendingLightConfirmation current = pendingConfirmation;
         if (current == null || disposed) {
             return;
@@ -65,7 +67,7 @@ public class BikeLightAndExtensionHandler {
         } else {
             showLightAlertMessage(context.getString(R.string.text_bike_lights_status_partial, confirmed, current.totalExpected));
         }
-    };
+    }
 
     public BikeLightAndExtensionHandler(@NonNull Ki2ExtensionContext extensionContext) {
         this.extensionContext = extensionContext;
