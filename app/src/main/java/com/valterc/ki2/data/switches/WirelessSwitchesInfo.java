@@ -62,6 +62,21 @@ public class WirelessSwitchesInfo implements Parcelable {
         return lowest;
     }
 
+    public WirelessSwitchBatteryLevel getLowestBatteryLevel(SwitchSide side) {
+        WirelessSwitchBatteryLevel lowest = WirelessSwitchBatteryLevel.UNKNOWN;
+        for (WirelessSwitchInfo wirelessSwitchInfo : switches) {
+            if (wirelessSwitchInfo.getSide() != side) {
+                continue;
+            }
+            WirelessSwitchBatteryLevel level = wirelessSwitchInfo.getBatteryLevel();
+            if (level != WirelessSwitchBatteryLevel.UNKNOWN &&
+                    (lowest == WirelessSwitchBatteryLevel.UNKNOWN || level.getValue() < lowest.getValue())) {
+                lowest = level;
+            }
+        }
+        return lowest;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;

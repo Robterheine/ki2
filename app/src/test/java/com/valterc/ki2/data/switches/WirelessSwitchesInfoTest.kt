@@ -69,6 +69,36 @@ class WirelessSwitchesInfoTest {
         assertEquals(WirelessSwitchBatteryLevel.HIGH, info.lowestBatteryLevel)
     }
 
+    @Test
+    fun `side specific lowest level filters by left and right independently`() {
+        val info = WirelessSwitchesInfo(
+            listOf(
+                WirelessSwitchInfo(1, SwitchType.ROAD_SHIFTER, SwitchSide.LEFT, WirelessSwitchBatteryLevel.HIGH),
+                WirelessSwitchInfo(2, SwitchType.ROAD_SHIFTER, SwitchSide.RIGHT, WirelessSwitchBatteryLevel.LOW),
+                WirelessSwitchInfo(3, SwitchType.TT_SWITCH, SwitchSide.NONE, WirelessSwitchBatteryLevel.MID),
+                WirelessSwitchInfo(4, SwitchType.SWITCH, SwitchSide.LEFT_OR_RIGHT, WirelessSwitchBatteryLevel.LOW)
+            )
+        )
+
+        assertEquals(WirelessSwitchBatteryLevel.HIGH, info.getLowestBatteryLevel(SwitchSide.LEFT))
+        assertEquals(WirelessSwitchBatteryLevel.LOW, info.getLowestBatteryLevel(SwitchSide.RIGHT))
+    }
+
+    @Test
+    fun `multiple switches on same side return lowest known level`() {
+        val info = WirelessSwitchesInfo(
+            listOf(
+                WirelessSwitchInfo(1, SwitchType.ROAD_SHIFTER, SwitchSide.LEFT, WirelessSwitchBatteryLevel.HIGH),
+                WirelessSwitchInfo(2, SwitchType.TT_SWITCH, SwitchSide.LEFT, WirelessSwitchBatteryLevel.UNKNOWN),
+                WirelessSwitchInfo(3, SwitchType.SWITCH, SwitchSide.LEFT, WirelessSwitchBatteryLevel.MID),
+                WirelessSwitchInfo(4, SwitchType.ROAD_SHIFTER, SwitchSide.RIGHT, WirelessSwitchBatteryLevel.UNKNOWN)
+            )
+        )
+
+        assertEquals(WirelessSwitchBatteryLevel.MID, info.getLowestBatteryLevel(SwitchSide.LEFT))
+        assertEquals(WirelessSwitchBatteryLevel.UNKNOWN, info.getLowestBatteryLevel(SwitchSide.RIGHT))
+    }
+
     private fun switches(vararg levels: WirelessSwitchBatteryLevel) = WirelessSwitchesInfo(
         levels.mapIndexed { index, level ->
             WirelessSwitchInfo(index + 1, SwitchType.ROAD_SHIFTER, SwitchSide.NONE, level)
