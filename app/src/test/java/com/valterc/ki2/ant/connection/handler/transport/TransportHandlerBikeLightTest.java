@@ -57,7 +57,8 @@ class TransportHandlerBikeLightTest {
     }
 
     private static final class Harness implements TransportHandler.ChannelAdapter, IDeviceConnectionListener {
-        final DeviceId deviceId = new DeviceId(12345, DeviceType.ANT_BIKE_LIGHT.getDeviceTypeValue(), 1);
+        private static final int ANT_BIKE_LIGHT_DEVICE_TYPE = 35;
+        final DeviceId deviceId = new DeviceId(12345, ANT_BIKE_LIGHT_DEVICE_TYPE, 1);
         final AtomicLong clock = new AtomicLong(1_000L);
         final List<byte[]> sentAckPayloads = new ArrayList<>();
         final List<BikeLightInfo> emittedLightInfos = new ArrayList<>();
