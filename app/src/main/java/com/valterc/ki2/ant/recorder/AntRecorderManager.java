@@ -18,16 +18,18 @@ import timber.log.Timber;
 public class AntRecorderManager {
 
     private final Context context;
+    private final SharedPreferences.OnSharedPreferenceChangeListener preferenceChangeListener;
     private AntDebugRecorder recorder;
 
     public AntRecorderManager(Context context) {
         this.context = context;
+        this.preferenceChangeListener = this::OnSharedPreferenceChangeListener;
         cleanExistingFiles();
 
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
         setupRecording(preferences);
 
-        preferences.registerOnSharedPreferenceChangeListener(this::OnSharedPreferenceChangeListener);
+        preferences.registerOnSharedPreferenceChangeListener(preferenceChangeListener);
     }
 
     private void OnSharedPreferenceChangeListener(SharedPreferences sharedPreferences, @Nullable String key) {

@@ -8,9 +8,8 @@ import com.valterc.ki2.data.device.DeviceId;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import timber.log.Timber;
@@ -24,7 +23,7 @@ public class AntConnectionManager {
     public AntConnectionManager(Context context, AntManager antManager) {
         this.context = context;
         this.antManager = antManager;
-        this.connectionMap = new HashMap<>();
+        this.connectionMap = new ConcurrentHashMap<>();
     }
 
     public boolean isNoConnectionEstablished() {
@@ -38,12 +37,16 @@ public class AntConnectionManager {
         return true;
     }
 
-    public void connectOnly(Collection<DeviceId> devices, IDeviceConnectionListener deviceConnectionListener) throws Exception {
+    public void disconnectExcept(Collection<DeviceId> devicesToKeep) {
         Collection<DeviceId> devicesToDisconnect = connectionMap.keySet()
                 .stream()
-                .filter(d -> !devices.contains(d))
+                .filter(d -> !devicesToKeep.contains(d))
                 .collect(Collectors.toCollection(ArrayList::new));
         disconnect(devicesToDisconnect);
+    }
+
+    public void connectOnly(Collection<DeviceId> devices, IDeviceConnectionListener deviceConnectionListener) throws Exception {
+        disconnectExcept(devices);
 
         connect(devices, deviceConnectionListener);
     }
@@ -67,6 +70,7 @@ public class AntConnectionManager {
             }
 
             existingConnection.disconnectSilent();
+            connectionMap.remove(deviceId, existingConnection);
         }
 
         try {
@@ -75,6 +79,20 @@ public class AntConnectionManager {
         } catch (Exception e) {
             Timber.e(e, "Unable to create ANT connection for deviceId %s", deviceId);
         }
+    }
+
+    public boolean areAllSettled(Collection<DeviceId> devices) {
+        for (DeviceId deviceId : devices) {
+            IAntDeviceConnection connection = connectionMap.get(deviceId);
+            if (connection == null) {
+                return false;
+            }
+            ConnectionStatus status = connection.getConnectionStatus();
+            if (status != ConnectionStatus.ESTABLISHED && status != ConnectionStatus.CLOSED) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public void restartClosedConnections(IDeviceConnectionListener deviceConnectionListener) {
@@ -102,14 +120,11 @@ public class AntConnectionManager {
     }
 
     public void disconnectAll() {
-        Iterator<DeviceId> iterator = connectionMap.keySet().iterator();
-
-        while (iterator.hasNext()) {
-            IAntDeviceConnection connection = connectionMap.get(iterator.next());
+        for (DeviceId deviceId : new ArrayList<>(connectionMap.keySet())) {
+            IAntDeviceConnection connection = connectionMap.remove(deviceId);
             if (connection != null) {
                 connection.disconnect();
             }
-            iterator.remove();
         }
     }
 

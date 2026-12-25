@@ -60,6 +60,7 @@
     <string name="title_preference_overlay_ride_profile_filter">Filtro de perfil de salida</string>
     <string name="title_preference_switch_turn_screen_on">Encender pantalla</string>
     <string name="title_preference_switch_bluetooth_media_remote">Controlar multimedia del teléfono por Bluetooth</string>
+    <string name="title_preference_switch_bluetooth_media_remote_device">Teléfono Bluetooth para multimedia</string>
     <string name="title_preference_accent_color">Color de acento</string>
 
     <string name="summary_preference_ant_recording">Guarda todos los eventos y datos ANT en un archivo para depuración</string>
@@ -90,6 +91,7 @@
     <string name="summary_preference_secondary_overlay">Muestra una superposición secundaria con información de cambios durante la salida</string>
     <string name="summary_preference_switch_turn_screen_on">Enciende la pantalla al pulsar un botón</string>
     <string name="summary_preference_switch_bluetooth_media_remote">Actúa como mando multimedia Bluetooth para un teléfono vinculado al usar acciones multimedia</string>
+    <string name="summary_preference_switch_bluetooth_media_remote_device">Elige qué teléfono vinculado recibe los controles multimedia Bluetooth</string>
     <string name="summary_preference_accent_color">Color de acento usado para resaltar la marcha actual</string>
 
 </resources>

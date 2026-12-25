@@ -223,6 +223,14 @@ public class DeviceDataRouter {
                     return preferencesA.getName(context).compareToIgnoreCase(preferencesB.getName(context));
                 }).collect(Collectors.toList());
 
+        if (sortedDeviceData.isEmpty()) {
+            if (currentDeviceId != null) {
+                currentDeviceId = null;
+                return true;
+            }
+            return false;
+        }
+
         for (DeviceData deviceData : sortedDeviceData) {
             ConnectionInfo connectionInfo = deviceData.getConnectionInfo();
             if (connectionInfo != null && connectionInfo.getConnectionStatus() == ConnectionStatus.ESTABLISHED) {
@@ -236,7 +244,7 @@ public class DeviceDataRouter {
         }
 
         DeviceData currentDeviceData = deviceDataMap.get(currentDeviceId);
-        if (currentDeviceData != null) {
+        if (currentDeviceData != null && sortedDeviceData.contains(currentDeviceData)) {
             ConnectionInfo currentDeviceConnectionInfo = currentDeviceData.getConnectionInfo();
             if (currentDeviceConnectionInfo != null &&
                     currentDeviceConnectionInfo.getConnectionStatus() == ConnectionStatus.CONNECTING) {

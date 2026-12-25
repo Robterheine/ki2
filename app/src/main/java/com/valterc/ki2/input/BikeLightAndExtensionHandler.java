@@ -14,14 +14,22 @@ import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 
 import com.valterc.ki2.R;
+import com.valterc.ki2.data.connection.ConnectionDataInfo;
+import com.valterc.ki2.data.device.DeviceId;
+import com.valterc.ki2.data.device.DeviceType;
 import com.valterc.ki2.data.lights.BikeLightCommand;
+import com.valterc.ki2.data.lights.BikeLightInfo;
+import com.valterc.ki2.data.preferences.device.DevicePreferencesView;
 import com.valterc.ki2.karoo.Ki2ExtensionContext;
 import com.valterc.ki2.karoo.extensions.KarooBonusActionDiscovery;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
 
 import io.hammerhead.karooext.aidl.IKarooExtension;
 import io.hammerhead.karooext.models.InRideAlert;
@@ -29,10 +37,33 @@ import timber.log.Timber;
 
 public class BikeLightAndExtensionHandler {
 
+    private static final long IDLE_UNBIND_DELAY_MS = 5_000L;
+    private static final long CONFIRMATION_TIMEOUT_MS = 2_500L;
+
     private final Ki2ExtensionContext extensionContext;
     private final Handler mainHandler;
     private final Map<ComponentName, BoundExtensionConnection> boundExtensions;
     private boolean disposed;
+
+    @Nullable
+    private PendingLightConfirmation pendingConfirmation;
+
+    private final BiConsumer<DeviceId, ConnectionDataInfo> connectionDataInfoListener = this::onConnectionDataInfo;
+
+    private final Runnable confirmationTimeoutRunnable = () -> {
+        PendingLightConfirmation current = pendingConfirmation;
+        if (current == null || disposed) {
+            return;
+        }
+        clearPendingConfirmation();
+        Context context = extensionContext.getContext();
+        int confirmed = current.confirmedDevices.size();
+        if (confirmed == 0) {
+            showLightAlertMessage(context.getString(R.string.text_bike_lights_status_unconfirmed));
+        } else {
+            showLightAlertMessage(context.getString(R.string.text_bike_lights_status_partial, confirmed, current.totalExpected));
+        }
+    };
 
     public BikeLightAndExtensionHandler(@NonNull Ki2ExtensionContext extensionContext) {
         this.extensionContext = extensionContext;
@@ -43,26 +74,114 @@ public class BikeLightAndExtensionHandler {
     public void handleBikeLightCommand(@NonNull BikeLightCommand command) {
         int commandedCount = extensionContext.getServiceClient().sendBikeLightCommand(command);
         if (commandedCount > 0) {
-            showLightAlert(getCommandFeedbackResId(command));
+            int enabledLightsCount = countEnabledBikeLights(commandedCount);
+            startConfirmationTracking(command, commandedCount, Math.max(commandedCount, enabledLightsCount));
             return;
         }
 
         Context context = extensionContext.getContext();
-        if (command == BikeLightCommand.TOGGLE || command == BikeLightCommand.CYCLE_MODE) {
-            String[] outActionId = new String[1];
-            ComponentName bonusComponent = KarooBonusActionDiscovery.findLightToggleBonusActionComponent(context, outActionId);
-            if (bonusComponent != null && outActionId[0] != null) {
-                invokeExtensionBonusAction(bonusComponent, outActionId[0]);
-                return;
-            }
-
-            if (KarooBonusActionDiscovery.isLightOnKarooInstalled(context)) {
-                executeBroadcastAction(KarooBonusActionDiscovery.LIGHT_ON_ACTION_TOGGLE);
-                return;
-            }
+        if ((command == BikeLightCommand.TOGGLE || command == BikeLightCommand.CYCLE_MODE)
+                && KarooBonusActionDiscovery.isLightOnKarooInstalled(context)) {
+            executeBroadcastAction(KarooBonusActionDiscovery.LIGHT_ON_ACTION_TOGGLE);
+            return;
         }
 
         showLightAlert(R.string.text_no_bike_light_connected);
+    }
+
+    private int countEnabledBikeLights(int fallbackCount) {
+        List<DeviceId> savedDevices = extensionContext.getServiceClient().getSavedDevices();
+        if (savedDevices == null) {
+            return fallbackCount;
+        }
+        int enabled = 0;
+        Context context = extensionContext.getContext();
+        for (DeviceId deviceId : savedDevices) {
+            if (deviceId.getDeviceType() != DeviceType.ANT_BIKE_LIGHT) {
+                continue;
+            }
+            DevicePreferencesView prefs = extensionContext.getServiceClient().getDevicePreferences(deviceId);
+            if (prefs == null || prefs.isEnabled(context)) {
+                enabled++;
+            }
+        }
+        return enabled;
+    }
+
+    private void startConfirmationTracking(@NonNull BikeLightCommand command, int commandedCount, int totalExpected) {
+        mainHandler.post(() -> {
+            if (disposed) {
+                return;
+            }
+            clearPendingConfirmation();
+            pendingConfirmation = new PendingLightConfirmation(command, commandedCount, totalExpected);
+            extensionContext.getServiceClient().registerConnectionDataInfoWeakListener(connectionDataInfoListener);
+            mainHandler.postDelayed(confirmationTimeoutRunnable, CONFIRMATION_TIMEOUT_MS);
+        });
+    }
+
+    private void clearPendingConfirmation() {
+        mainHandler.removeCallbacks(confirmationTimeoutRunnable);
+        if (pendingConfirmation != null) {
+            pendingConfirmation = null;
+            extensionContext.getServiceClient().unregisterConnectionDataInfoWeakListener(connectionDataInfoListener);
+        }
+    }
+
+    private void onConnectionDataInfo(DeviceId deviceId, ConnectionDataInfo info) {
+        PendingLightConfirmation current = pendingConfirmation;
+        if (current == null || disposed || deviceId == null || deviceId.getDeviceType() != DeviceType.ANT_BIKE_LIGHT) {
+            return;
+        }
+        BikeLightInfo lightInfo = info != null ? info.getBikeLightInfo() : null;
+        if (lightInfo == null || !lightInfo.isConfirmed()) {
+            return;
+        }
+        if (!matchesExpectedCommand(current.command, lightInfo)) {
+            return;
+        }
+
+        current.confirmedDevices.add(deviceId);
+        current.lastConfirmedInfo = lightInfo;
+
+        if (current.confirmedDevices.size() >= current.commandedCount) {
+            clearPendingConfirmation();
+            Context context = extensionContext.getContext();
+            if (current.totalExpected > current.commandedCount) {
+                showLightAlertMessage(context.getString(
+                        R.string.text_bike_lights_status_partial,
+                        current.confirmedDevices.size(),
+                        current.totalExpected));
+            } else {
+                showLightAlert(resolveConfirmedFeedbackResId(current.command, current.lastConfirmedInfo));
+            }
+        }
+    }
+
+    private static boolean matchesExpectedCommand(@NonNull BikeLightCommand command, @NonNull BikeLightInfo info) {
+        return switch (command) {
+            case OFF -> !info.isActive();
+            case STEADY_HIGH, STEADY_LOW, FLASH, TURN_ON, CYCLE_MODE -> info.isActive();
+            default -> true;
+        };
+    }
+
+    @StringRes
+    private static int resolveConfirmedFeedbackResId(@NonNull BikeLightCommand command, @Nullable BikeLightInfo confirmedInfo) {
+        if (confirmedInfo != null && !confirmedInfo.isActive()) {
+            return R.string.text_bike_lights_status_off;
+        }
+        return switch (command) {
+            case STEADY_HIGH -> R.string.text_bike_lights_status_steady_high;
+            case STEADY_LOW -> R.string.text_bike_lights_status_steady_low;
+            case FLASH -> R.string.text_bike_lights_status_flash;
+            case CYCLE_MODE -> R.string.text_bike_lights_status_next_mode;
+            case OFF -> R.string.text_bike_lights_status_off;
+            case TURN_ON -> R.string.text_bike_lights_status_on;
+            default -> confirmedInfo != null && confirmedInfo.isActive()
+                    ? R.string.text_bike_lights_status_on
+                    : R.string.text_bike_lights_status_toggled;
+        };
     }
 
     public void executeBonusAction(@Nullable String payload) {
@@ -84,19 +203,18 @@ public class BikeLightAndExtensionHandler {
             return;
         }
 
-        invokeExtensionBonusAction(componentName, actionId);
+        invokeExtensionBonusAction(componentName, actionId, true);
     }
 
     public void executeBroadcastAction(@Nullable String intentAction) {
-        if (intentAction == null || intentAction.isEmpty()) {
+        if (!KarooBonusActionDiscovery.isAllowedBroadcastAction(intentAction)) {
+            Timber.w("Rejected unallowlisted extension broadcast action: %s", intentAction);
             return;
         }
 
         try {
             Intent intent = new Intent(intentAction);
-            if (intentAction.startsWith(KarooBonusActionDiscovery.LIGHT_ON_KAROO_PACKAGE + ".")) {
-                intent.setPackage(KarooBonusActionDiscovery.LIGHT_ON_KAROO_PACKAGE);
-            }
+            intent.setPackage(KarooBonusActionDiscovery.LIGHT_ON_KAROO_PACKAGE);
             intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
             extensionContext.getContext().sendBroadcast(intent);
             Timber.i("Dispatched extension broadcast action: %s", intentAction);
@@ -105,7 +223,7 @@ public class BikeLightAndExtensionHandler {
         }
     }
 
-    private void invokeExtensionBonusAction(@NonNull ComponentName componentName, @NonNull String actionId) {
+    private void invokeExtensionBonusAction(@NonNull ComponentName componentName, @NonNull String actionId, boolean allowRetry) {
         mainHandler.post(() -> {
             if (disposed) {
                 return;
@@ -113,12 +231,12 @@ public class BikeLightAndExtensionHandler {
 
             BoundExtensionConnection existing = boundExtensions.get(componentName);
             if (existing != null) {
-                existing.dispatchOrQueue(actionId);
+                existing.dispatchOrQueue(actionId, allowRetry);
                 return;
             }
 
             BoundExtensionConnection connection = new BoundExtensionConnection(componentName);
-            connection.dispatchOrQueue(actionId);
+            connection.dispatchOrQueue(actionId, allowRetry);
 
             Intent bindIntent = new Intent(KarooBonusActionDiscovery.ACTION_KAROO_EXTENSION);
             bindIntent.setComponent(componentName);
@@ -132,6 +250,7 @@ public class BikeLightAndExtensionHandler {
 
             if (bound) {
                 boundExtensions.put(componentName, connection);
+                connection.scheduleIdleUnbind();
             } else {
                 Timber.w("Could not bind to Karoo extension %s for bonus action %s", componentName, actionId);
                 try {
@@ -144,54 +263,82 @@ public class BikeLightAndExtensionHandler {
     }
 
     public void dispose() {
-        mainHandler.post(() -> {
+        Runnable cleanup = () -> {
             disposed = true;
-            for (BoundExtensionConnection connection : boundExtensions.values()) {
-                try {
-                    extensionContext.getContext().unbindService(connection);
-                } catch (Exception ignored) {
-                    // Ignore already unbound
-                }
+            clearPendingConfirmation();
+            for (BoundExtensionConnection connection : new ArrayList<>(boundExtensions.values())) {
+                connection.unbindAndClear();
             }
             boundExtensions.clear();
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup.run();
+        } else {
+            mainHandler.post(cleanup);
+        }
     }
 
     private void showLightAlert(@StringRes int messageResId) {
+        showLightAlertMessage(extensionContext.getContext().getString(messageResId));
+    }
+
+    private void showLightAlertMessage(@NonNull String message) {
         Context context = extensionContext.getContext();
         extensionContext.getKarooSystem().dispatch(
                 new InRideAlert(
                         "ki2-bike-lights",
                         R.drawable.ic_light,
                         context.getString(R.string.text_bike_lights),
-                        context.getString(messageResId),
+                        message,
                         2500L,
                         R.color.ki2_surface,
                         R.color.ki2_text_primary));
     }
 
-    @StringRes
-    private static int getCommandFeedbackResId(@NonNull BikeLightCommand command) {
-        return switch (command) {
-            case STEADY_HIGH -> R.string.text_bike_lights_status_steady_high;
-            case STEADY_LOW -> R.string.text_bike_lights_status_steady_low;
-            case FLASH -> R.string.text_bike_lights_status_flash;
-            case CYCLE_MODE -> R.string.text_bike_lights_status_next_mode;
-            case OFF -> R.string.text_bike_lights_status_off;
-            default -> R.string.text_bike_lights_status_toggled;
-        };
+    private static final class PendingLightConfirmation {
+        final BikeLightCommand command;
+        final int commandedCount;
+        final int totalExpected;
+        final Set<DeviceId> confirmedDevices = new HashSet<>();
+        @Nullable
+        BikeLightInfo lastConfirmedInfo;
+
+        PendingLightConfirmation(BikeLightCommand command, int commandedCount, int totalExpected) {
+            this.command = command;
+            this.commandedCount = commandedCount;
+            this.totalExpected = totalExpected;
+        }
     }
 
     private final class BoundExtensionConnection implements ServiceConnection {
         private final ComponentName componentName;
         private final List<String> pendingActionIds = new ArrayList<>();
+        private final Runnable idleUnbindRunnable = this::unbindAndClear;
         private IKarooExtension extensionBinder;
 
         BoundExtensionConnection(ComponentName componentName) {
             this.componentName = componentName;
         }
 
-        void dispatchOrQueue(String actionId) {
+        void scheduleIdleUnbind() {
+            mainHandler.removeCallbacks(idleUnbindRunnable);
+            mainHandler.postDelayed(idleUnbindRunnable, IDLE_UNBIND_DELAY_MS);
+        }
+
+        void unbindAndClear() {
+            mainHandler.removeCallbacks(idleUnbindRunnable);
+            extensionBinder = null;
+            pendingActionIds.clear();
+            boundExtensions.remove(componentName, this);
+            try {
+                extensionContext.getContext().unbindService(this);
+            } catch (Exception ignored) {
+                // Already unbound
+            }
+        }
+
+        void dispatchOrQueue(String actionId, boolean allowRetry) {
+            scheduleIdleUnbind();
             if (extensionBinder != null) {
                 try {
                     extensionBinder.onBonusAction(actionId);
@@ -199,7 +346,11 @@ public class BikeLightAndExtensionHandler {
                     return;
                 } catch (RemoteException e) {
                     Timber.w(e, "RemoteException invoking onBonusAction(%s) on %s", actionId, componentName);
-                    extensionBinder = null;
+                    unbindAndClear();
+                    if (allowRetry && !disposed) {
+                        invokeExtensionBonusAction(componentName, actionId, false);
+                    }
+                    return;
                 }
             }
             pendingActionIds.add(actionId);
@@ -208,7 +359,8 @@ public class BikeLightAndExtensionHandler {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
             mainHandler.post(() -> {
-                if (disposed) {
+                if (disposed || boundExtensions.get(componentName) != this) {
+                    unbindAndClear();
                     return;
                 }
 
@@ -224,25 +376,24 @@ public class BikeLightAndExtensionHandler {
                         Timber.e(e, "Unable to invoke onBonusAction(%s) on %s", actionId, componentName);
                     }
                 }
+                scheduleIdleUnbind();
             });
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
-            mainHandler.post(() -> {
-                extensionBinder = null;
-                boundExtensions.remove(componentName);
-                try {
-                    extensionContext.getContext().unbindService(this);
-                } catch (Exception ignored) {
-                    // Already unbound
-                }
-            });
+            mainHandler.post(this::unbindAndClear);
         }
 
         @Override
         public void onBindingDied(ComponentName name) {
-            onServiceDisconnected(name);
+            mainHandler.post(this::unbindAndClear);
+        }
+
+        @Override
+        public void onNullBinding(ComponentName name) {
+            Timber.w("Extension %s returned null binding; cleaning up", componentName);
+            mainHandler.post(this::unbindAndClear);
         }
     }
 }

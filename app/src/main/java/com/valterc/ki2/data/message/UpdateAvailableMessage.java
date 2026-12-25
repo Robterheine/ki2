@@ -10,7 +10,7 @@ public class UpdateAvailableMessage extends Message {
     private static final  String KEY = "update";
 
     public static UpdateAvailableMessage parse(Message message) {
-        if (!message.getClassType().equals(UpdateAvailableMessage.class.getName())) {
+        if (message == null || message.getBundle() == null || !UpdateAvailableMessage.class.getName().equals(message.getClassType())) {
             return null;
         }
 

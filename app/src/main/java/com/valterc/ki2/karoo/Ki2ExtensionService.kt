@@ -1,8 +1,19 @@
 package com.valterc.ki2.karoo
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.ServiceInfo
+import android.os.Binder
+import android.os.Build
+import android.os.Process
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import com.valterc.ki2.BuildConfig
+import com.valterc.ki2.R
 import com.valterc.ki2.data.device.DeviceId
 import com.valterc.ki2.data.device.DeviceType
 import com.valterc.ki2.data.lights.BikeLightCommand
@@ -52,6 +63,9 @@ import kotlin.time.Duration.Companion.milliseconds
 class Ki2ExtensionService : KarooExtension("ki2", BuildConfig.VERSION_NAME) {
 
     companion object {
+        private const val NOTIFICATION_ID_FOREGROUND = 0x101
+        private const val FOREGROUND_CHANNEL_ID = "foreground-service"
+
         fun getIntent(): Intent {
             val serviceIntent = Intent()
             serviceIntent.setComponent(
@@ -69,6 +83,9 @@ class Ki2ExtensionService : KarooExtension("ki2", BuildConfig.VERSION_NAME) {
     }
 
     private val handlers = mutableListOf<RideHandler>()
+    private val foregroundLock = Any()
+    private var overlayForegroundActive = false
+    private var rainLockForegroundActive = false
 
     private val fitDeviceInfoHandler by lazy {
         return@lazy FitDeviceInfoHandler(extensionContext)
@@ -152,8 +169,18 @@ class Ki2ExtensionService : KarooExtension("ki2", BuildConfig.VERSION_NAME) {
 
     override fun connectDevice(uid: String, emitter: Emitter<DeviceEvent>) {
         Timber.i("[%s] Device connect", uid)
-        val deviceId = DeviceId(uid)
+        val deviceId = try {
+            DeviceId(uid)
+        } catch (e: IllegalArgumentException) {
+            Timber.w(e, "Ignoring connectDevice with invalid uid: %s", uid)
+            return
+        }
         if (deviceId.deviceType == DeviceType.ANT_BIKE_LIGHT) {
+            return
+        }
+        val savedDevices = extensionContext.serviceClient.savedDevices
+        if (savedDevices != null && !savedDevices.contains(deviceId)) {
+            Timber.w("Ignoring connectDevice for unsaved device uid: %s", uid)
             return
         }
         extensionContext.karooDeviceTracking.deviceConnect(deviceId)
@@ -161,6 +188,10 @@ class Ki2ExtensionService : KarooExtension("ki2", BuildConfig.VERSION_NAME) {
     }
 
     override fun onBonusAction(actionId: String) {
+        if (!isAuthorizedExtensionCaller()) {
+            Timber.w("Rejected unauthorized onBonusAction(%s) from uid=%d", actionId, Binder.getCallingUid())
+            return
+        }
         Timber.i("Executing Ki2 BonusAction: %s", actionId)
         val lightHandler = extensionContext.actionManager.bikeLightAndExtensionHandler
         when (actionId) {
@@ -173,12 +204,100 @@ class Ki2ExtensionService : KarooExtension("ki2", BuildConfig.VERSION_NAME) {
         }
     }
 
+    private fun isAuthorizedExtensionCaller(): Boolean {
+        val callingUid = Binder.getCallingUid()
+        if (callingUid == Process.myUid() || callingUid == Process.SYSTEM_UID) {
+            return true
+        }
+        val packages = packageManager.getPackagesForUid(callingUid) ?: return false
+        for (pkg in packages) {
+            if (!pkg.startsWith("io.hammerhead.")) {
+                continue
+            }
+            try {
+                val appInfo = packageManager.getApplicationInfo(pkg, 0)
+                val isSystem = (appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+                if (isSystem) {
+                    return true
+                }
+            } catch (e: Exception) {
+                Timber.w(e, "Unable to inspect caller package %s", pkg)
+            }
+        }
+        return false
+    }
+
+    fun setOverlayForegroundActive(active: Boolean) {
+        synchronized(foregroundLock) {
+            if (overlayForegroundActive == active) {
+                return
+            }
+            overlayForegroundActive = active
+            updateForegroundNotificationLocked()
+        }
+    }
+
+    fun setRainLockForegroundActive(active: Boolean) {
+        synchronized(foregroundLock) {
+            if (rainLockForegroundActive == active) {
+                return
+            }
+            rainLockForegroundActive = active
+            updateForegroundNotificationLocked()
+        }
+    }
+
+    private fun updateForegroundNotificationLocked() {
+        if (!overlayForegroundActive && !rainLockForegroundActive) {
+            try {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            } catch (e: Exception) {
+                Timber.w(e, "Unable to stop foreground service")
+            }
+            return
+        }
+
+        val notificationManager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            FOREGROUND_CHANNEL_ID,
+            getString(R.string.text_notification_channel_foreground),
+            NotificationManager.IMPORTANCE_MIN
+        )
+        notificationManager.createNotificationChannel(channel)
+
+        val contentText = getString(
+            if (rainLockForegroundActive) R.string.text_rain_lock_enabled else R.string.text_overlay_active
+        )
+        val notification = NotificationCompat.Builder(this, channel.id)
+            .setOngoing(true)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(contentText)
+            .setSmallIcon(R.drawable.ic_icon)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .build()
+
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID_FOREGROUND, notification, fgsType)
+        } catch (e: Exception) {
+            Timber.w(e, "Unable to promote Ki2ExtensionService to foreground")
+        }
+    }
+
     override fun startFit(emitter: Emitter<FitEffect>) {
         Timber.i("FIT started")
         fitDeviceInfoHandler.start(emitter)
     }
 
     override fun onDestroy() {
+        handlers.forEach { it.dispose() }
+        handlers.clear()
         extensionContext.rainLockHandler.dispose()
         extensionContext.actionManager.dispose()
         extensionContext.karooSystem.disconnect()

@@ -35,18 +35,20 @@ public class AddDeviceViewModel extends ViewModel {
         }
     };
 
+    private final Object setLock = new Object();
+    private final Set<DeviceId> backingDeviceSet = new HashSet<>();
+
     private final IScanCallback.Stub scanCallback = new IScanCallback.Stub() {
         @Override
         public void onScanResult(DeviceId deviceId) {
-            Set<DeviceId> deviceSet = devices.getValue();
-
-            if (deviceSet == null) {
-                deviceSet = new HashSet<>();
+            Set<DeviceId> snapshot = null;
+            synchronized (setLock) {
+                if (backingDeviceSet.add(deviceId)) {
+                    snapshot = new HashSet<>(backingDeviceSet);
+                }
             }
-
-            boolean added = deviceSet.add(deviceId);
-            if (added) {
-                devices.postValue(deviceSet);
+            if (snapshot != null) {
+                devices.postValue(snapshot);
             }
         }
     };

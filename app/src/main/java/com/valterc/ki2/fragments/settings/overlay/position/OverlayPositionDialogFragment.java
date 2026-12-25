@@ -30,7 +30,6 @@ import com.valterc.ki2.data.switches.SwitchType;
 import com.valterc.ki2.data.switches.WirelessSwitchBatteryLevel;
 import com.valterc.ki2.data.switches.WirelessSwitchInfo;
 import com.valterc.ki2.data.switches.WirelessSwitchesInfo;
-import com.valterc.ki2.karoo.Ki2ExtensionContext;
 import com.valterc.ki2.karoo.overlay.view.IOverlayView;
 import com.valterc.ki2.karoo.overlay.view.builder.OverlayViewBuilderEntry;
 import com.valterc.ki2.karoo.overlay.view.builder.OverlayViewBuilderRegistry;
@@ -73,7 +72,6 @@ public class OverlayPositionDialogFragment extends DialogFragment {
         PreferencesView preferencesView = new PreferencesView(requireContext());
 
         RelativeLayout relativeLayout = view.findViewById(R.id.relativelayout_overlay_position);
-        Ki2ExtensionContext ki2Context = new Ki2ExtensionContext("ki2", requireContext());
 
         OverlayViewBuilderEntry entry = OverlayViewBuilderRegistry.getBuilder(theme);
         assert entry != null;
@@ -89,7 +87,7 @@ public class OverlayPositionDialogFragment extends DialogFragment {
                 new WirelessSwitchInfo(1, SwitchType.ROAD_SHIFTER, SwitchSide.LEFT, WirelessSwitchBatteryLevel.HIGH),
                 new WirelessSwitchInfo(2, SwitchType.ROAD_SHIFTER, SwitchSide.RIGHT, WirelessSwitchBatteryLevel.MID)));
 
-        IOverlayView overlayView = entry.createOverlayView(ki2Context, preferencesView, viewOverlay);
+        IOverlayView overlayView = entry.createOverlayView(requireContext(), preferencesView, viewOverlay);
         overlayView.updateView(connectionInfo, devicePreferencesView, batteryInfo, shiftingInfo, wirelessSwitchesInfo);
         relativeLayout.addView(viewOverlay);
 

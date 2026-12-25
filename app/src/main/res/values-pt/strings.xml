@@ -247,4 +247,9 @@
     <string name="bonus_action_bike_lights_off">Luzes: Desligar</string>
     <string name="bonus_action_toggle_rain_lock">Alternar bloqueio de chuva</string>
     <string name="bonus_action_toggle_overlay">Alternar sobreposição</string>
+    <string name="text_bike_lights_status_on">Ligadas</string>
+    <string name="text_bike_lights_status_unconfirmed">Alteração de luz não confirmada</string>
+    <string name="text_bike_lights_status_partial">%1$d/%2$d luzes confirmadas</string>
+    <string name="text_bluetooth_permission_open_settings">Abrir definições</string>
+    <string name="text_bluetooth_device_auto">Seleccionar telemóvel automaticamente</string>
 </resources>

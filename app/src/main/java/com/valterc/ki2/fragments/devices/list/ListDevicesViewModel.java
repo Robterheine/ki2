@@ -35,12 +35,18 @@ public class ListDevicesViewModel extends ViewModel {
         }
     };
 
+    private final Object mapLock = new Object();
+    private final Map<DeviceId, ConnectionDataInfo> backingMap = new HashMap<>();
+
     private final IConnectionDataInfoCallback connectionDataInfoCallback = new IConnectionDataInfoCallback.Stub() {
         @Override
         public void onConnectionDataInfo(DeviceId deviceId, ConnectionDataInfo connectionDataInfo) {
-            Map<DeviceId, ConnectionDataInfo> connectionDataInfoMap = Objects.requireNonNull(deviceConnectionDataEvent.getValue());
-            connectionDataInfoMap.put(deviceId, connectionDataInfo);
-            deviceConnectionDataEvent.postValue(connectionDataInfoMap);
+            Map<DeviceId, ConnectionDataInfo> snapshot;
+            synchronized (mapLock) {
+                backingMap.put(deviceId, connectionDataInfo);
+                snapshot = new HashMap<>(backingMap);
+            }
+            deviceConnectionDataEvent.postValue(snapshot);
         }
     };
 

@@ -2,6 +2,7 @@ package com.valterc.ki2.ant.connection;
 
 import android.content.Context;
 
+import com.valterc.ki2.BuildConfig;
 import com.valterc.ki2.ant.AntManager;
 import com.valterc.ki2.ant.channel.ChannelConfiguration;
 import com.valterc.ki2.ant.connection.mock.MockShiftingDeviceConnection;
@@ -31,7 +32,11 @@ public final class DeviceConnectionFactory {
                 return new AntDeviceConnection(antManager, deviceId, channelConfiguration, deviceConnectionListener);
 
             case MOCK_SHIFTING:
-                return new MockShiftingDeviceConnection(deviceId, deviceConnectionListener);
+                if (BuildConfig.DEBUG) {
+                    return new MockShiftingDeviceConnection(deviceId, deviceConnectionListener);
+                }
+                Timber.w("Ignoring MOCK_SHIFTING device in release build: %s", deviceId);
+                throw new IllegalArgumentException("Mock shifting devices are only supported in debug builds");
         }
 
         Timber.e("Unable to construct connection for device %s", deviceId);

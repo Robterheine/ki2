@@ -22,7 +22,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url "https://jitpack.io" }
         maven {
             name = "Karoo Extensions"
             url = uri("https://maven.pkg.github.com/hammerheadnav/karoo-ext")

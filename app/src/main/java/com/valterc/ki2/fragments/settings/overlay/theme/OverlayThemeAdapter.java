@@ -25,7 +25,6 @@ import com.valterc.ki2.data.switches.SwitchType;
 import com.valterc.ki2.data.switches.WirelessSwitchBatteryLevel;
 import com.valterc.ki2.data.switches.WirelessSwitchInfo;
 import com.valterc.ki2.data.switches.WirelessSwitchesInfo;
-import com.valterc.ki2.karoo.Ki2ExtensionContext;
 import com.valterc.ki2.karoo.overlay.view.IOverlayView;
 import com.valterc.ki2.karoo.overlay.view.builder.OverlayViewBuilderEntry;
 import com.valterc.ki2.karoo.overlay.view.builder.OverlayViewBuilderRegistry;
@@ -36,11 +35,11 @@ import java.util.function.Consumer;
 
 public class OverlayThemeAdapter extends RecyclerView.Adapter<OverlayThemeViewHolder> {
 
+    private final Context context;
     private final Consumer<String> clickListener;
     private final LayoutInflater layoutInflater;
     private final String[] themeValues;
     private final String[] themeTitles;
-    private final Ki2ExtensionContext ki2Context;
 
     private final PreferencesView preferencesView;
     private final DevicePreferencesView devicePreferencesView;
@@ -50,12 +49,12 @@ public class OverlayThemeAdapter extends RecyclerView.Adapter<OverlayThemeViewHo
     private final WirelessSwitchesInfo wirelessSwitchesInfo;
 
     public OverlayThemeAdapter(Context context, Consumer<String> clickListener) {
+        this.context = context;
         this.clickListener = clickListener;
         this.layoutInflater = LayoutInflater.from(context);
 
         this.themeValues = context.getResources().getStringArray(R.array.preference_values_overlay_theme);
         this.themeTitles = context.getResources().getStringArray(R.array.preference_titles_overlay_theme);
-        this.ki2Context = new Ki2ExtensionContext("ki2", context);
         this.preferencesView = new PreferencesView(context);
 
         DeviceId deviceId = new DeviceId(67726, 1, 5);
@@ -86,7 +85,7 @@ public class OverlayThemeAdapter extends RecyclerView.Adapter<OverlayThemeViewHo
         holder.getLinearLayoutViewContainer().removeAllViews();
         holder.getLinearLayoutViewContainer().addView(viewOverlay);
 
-        IOverlayView overlayView = entry.createOverlayView(ki2Context, preferencesView, viewOverlay);
+        IOverlayView overlayView = entry.createOverlayView(context, preferencesView, viewOverlay);
         overlayView.updateView(connectionInfo, devicePreferencesView, batteryInfo, shiftingInfo, wirelessSwitchesInfo);
         viewOverlay.setElevation(0);
     }

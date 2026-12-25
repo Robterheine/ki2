@@ -3,7 +3,6 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -25,6 +24,7 @@
 
     <application
         android:name=".Ki2Application"
+        android:allowBackup="false"
         android:icon="@drawable/ic_icon"
         android:label="@string/app_name"
         android:roundIcon="@drawable/ic_icon"
@@ -53,26 +53,27 @@
         </activity>
         <activity
             android:name=".activities.settings.SettingsActivity"
-            android:exported="true" />
+            android:exported="false" />
         <activity
             android:name=".activities.update.UpdateActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/Theme.Ki2.NoActionBar.Blue">
             <intent-filter>
-                <action android:name="com.valterc.ki2.action.update.UPDATE_STATUS" />
-            </intent-filter>
-            <intent-filter>
                 <action android:name="com.valterc.ki2.action.UPDATE" />
 
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".activities.update.UpdateStatusActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
             android:name=".services.Ki2Service"
-            android:exported="true"
-            tools:ignore="ExportedService" />
+            android:exported="false" />
 
         <service android:name=".karoo.Ki2ExtensionService"
             android:exported="true"
@@ -84,13 +85,18 @@
             <meta-data
                 android:name="io.hammerhead.karooext.EXTENSION_INFO"
                 android:resource="@xml/karoo_extension_info" />
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="In-ride cycling head-unit overlays and touchscreen rain lock" />
         </service>
 
         <meta-data
             android:name="io.hammerhead.karooext.MANIFEST_URL"
             android:value="https://github.com/Robterheine/ki2/releases/latest/download/manifest.json" />
 
-        <receiver android:name="com.valterc.ki2.receivers.ChangeShiftModeReceiver" />
+        <receiver
+            android:name="com.valterc.ki2.receivers.ChangeShiftModeReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

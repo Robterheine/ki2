@@ -3,6 +3,7 @@ package com.valterc.ki2.fragments.devices.add;
 import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,7 +32,7 @@ public class AddDeviceFragment extends Fragment implements IKarooKeyListener {
 
     private static final long DURATION_SCAN_MS = 30_000;
 
-    private final Handler handlerStopScan = new Handler();
+    private final Handler handlerStopScan = new Handler(Looper.getMainLooper());
     private boolean serviceBound;
     private long timestampScanStart;
     private AddDeviceViewModel viewModel;
@@ -47,21 +48,35 @@ public class AddDeviceFragment extends Fragment implements IKarooKeyListener {
     }
 
     @Override
-    public void onResume() {
-        super.onResume();
-        serviceBound = requireContext().bindService(Ki2Service.getIntent(), viewModel.getServiceConnection(), Context.BIND_AUTO_CREATE);
+    public void onStart() {
+        super.onStart();
         if (!serviceBound) {
-            Toast.makeText(getContext(), R.string.text_unable_to_communicate_with_service, Toast.LENGTH_LONG).show();
+            serviceBound = requireContext().bindService(Ki2Service.getIntent(), viewModel.getServiceConnection(), Context.BIND_AUTO_CREATE);
+            if (!serviceBound) {
+                Toast.makeText(getContext(), R.string.text_unable_to_communicate_with_service, Toast.LENGTH_LONG).show();
+            }
         }
     }
 
     @Override
     public void onStop() {
         super.onStop();
+        handlerStopScan.removeCallbacksAndMessages(null);
         if (serviceBound) {
+            serviceBound = false;
             viewModel.stopScan();
-            requireContext().unbindService(viewModel.getServiceConnection());
+            try {
+                requireContext().unbindService(viewModel.getServiceConnection());
+            } catch (IllegalArgumentException ignored) {
+                // Already unbound
+            }
         }
+    }
+
+    @Override
+    public void onDestroyView() {
+        handlerStopScan.removeCallbacksAndMessages(null);
+        super.onDestroyView();
     }
 
     @Nullable

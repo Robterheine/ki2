@@ -16,6 +16,7 @@ public class BikeLightInfo implements Parcelable {
     private final boolean radarSupported;
     private final int beamState;
     private final int modeNumber;
+    private final boolean confirmed;
 
     public static final Creator<BikeLightInfo> CREATOR = new Creator<>() {
         @Override
@@ -30,10 +31,15 @@ public class BikeLightInfo implements Parcelable {
     };
 
     public BikeLightInfo(int lightType, boolean radarSupported, int beamState, int modeNumber) {
+        this(lightType, radarSupported, beamState, modeNumber, true);
+    }
+
+    public BikeLightInfo(int lightType, boolean radarSupported, int beamState, int modeNumber, boolean confirmed) {
         this.lightType = lightType;
         this.radarSupported = radarSupported;
         this.beamState = beamState;
         this.modeNumber = modeNumber;
+        this.confirmed = confirmed;
     }
 
     private BikeLightInfo(Parcel in) {
@@ -41,6 +47,7 @@ public class BikeLightInfo implements Parcelable {
         this.radarSupported = in.readByte() != 0;
         this.beamState = in.readInt();
         this.modeNumber = in.readInt();
+        this.confirmed = in.readByte() != 0;
     }
 
     public int getLightType() {
@@ -63,6 +70,10 @@ public class BikeLightInfo implements Parcelable {
         return beamState != 1 && modeNumber != 0;
     }
 
+    public boolean isConfirmed() {
+        return confirmed;
+    }
+
     @NonNull
     public BikeLightMode getMode() {
         return BikeLightMode.fromState(beamState, modeNumber);
@@ -74,6 +85,7 @@ public class BikeLightInfo implements Parcelable {
         dest.writeByte((byte) (radarSupported ? 1 : 0));
         dest.writeInt(beamState);
         dest.writeInt(modeNumber);
+        dest.writeByte((byte) (confirmed ? 1 : 0));
     }
 
     @Override
@@ -89,12 +101,13 @@ public class BikeLightInfo implements Parcelable {
         return lightType == that.lightType
                 && radarSupported == that.radarSupported
                 && beamState == that.beamState
-                && modeNumber == that.modeNumber;
+                && modeNumber == that.modeNumber
+                && confirmed == that.confirmed;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(lightType, radarSupported, beamState, modeNumber);
+        return Objects.hash(lightType, radarSupported, beamState, modeNumber, confirmed);
     }
 
     @NonNull

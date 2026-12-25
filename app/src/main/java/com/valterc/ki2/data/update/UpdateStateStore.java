@@ -47,7 +47,7 @@ public final class UpdateStateStore {
         SharedPreferences sharedPreferences = context.getSharedPreferences(PREFERENCE_NAME, Context.MODE_PRIVATE);
         SharedPreferences.Editor editor = sharedPreferences.edit();
         editor.putBoolean(PREFERENCE_KEY_ONGOING_UPDATE, false);
-        editor.putBoolean(PREFERENCE_KEY_FAILED, false);
+        editor.putBoolean(PREFERENCE_KEY_FAILED, true);
         editor.apply();
     }
 

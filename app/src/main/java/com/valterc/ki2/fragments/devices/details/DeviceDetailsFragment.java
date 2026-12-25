@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -54,7 +55,7 @@ public class DeviceDetailsFragment extends Fragment implements IKarooKeyListener
     private static final int ENABLE_REMOVE_BUTTON_DELAY_MS = 1000;
     private static final int SWITCH_AUTO_CLEAR_DELAY_MS = 1000;
 
-    private final Handler handler = new Handler();
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean serviceBound;
     private DeviceDetailsViewModel viewModel;
     private long timestampSwitchCH1;
@@ -87,11 +88,13 @@ public class DeviceDetailsFragment extends Fragment implements IKarooKeyListener
     }
 
     @Override
-    public void onResume() {
-        super.onResume();
-        serviceBound = requireContext().bindService(Ki2Service.getIntent(), viewModel.getServiceConnection(), Context.BIND_AUTO_CREATE);
+    public void onStart() {
+        super.onStart();
         if (!serviceBound) {
-            Toast.makeText(getContext(), R.string.text_unable_to_communicate_with_service, Toast.LENGTH_LONG).show();
+            serviceBound = requireContext().bindService(Ki2Service.getIntent(), viewModel.getServiceConnection(), Context.BIND_AUTO_CREATE);
+            if (!serviceBound) {
+                Toast.makeText(getContext(), R.string.text_unable_to_communicate_with_service, Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -99,9 +102,20 @@ public class DeviceDetailsFragment extends Fragment implements IKarooKeyListener
     public void onStop() {
         super.onStop();
         if (serviceBound) {
+            serviceBound = false;
             viewModel.stopDataFlow();
-            requireContext().unbindService(viewModel.getServiceConnection());
+            try {
+                requireContext().unbindService(viewModel.getServiceConnection());
+            } catch (IllegalArgumentException ignored) {
+                // Already unbound
+            }
         }
+    }
+
+    @Override
+    public void onDestroyView() {
+        handler.removeCallbacksAndMessages(null);
+        super.onDestroyView();
     }
 
     @Nullable

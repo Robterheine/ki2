@@ -1,5 +1,6 @@
 package com.valterc.ki2.karoo.overlay.view.simple;
 
+import android.content.Context;
 import android.view.View;
 
 import androidx.annotation.NonNull;
@@ -11,12 +12,11 @@ import com.valterc.ki2.data.preferences.PreferencesView;
 import com.valterc.ki2.data.preferences.device.DevicePreferencesView;
 import com.valterc.ki2.data.shifting.ShiftingInfo;
 import com.valterc.ki2.data.switches.WirelessSwitchesInfo;
-import com.valterc.ki2.karoo.Ki2ExtensionContext;
 import com.valterc.ki2.karoo.overlay.view.plain.DefaultDarkOverlayView;
 
 public class SimpleDarkOverlayView extends DefaultDarkOverlayView {
 
-    public SimpleDarkOverlayView(Ki2ExtensionContext context, PreferencesView preferences, View view) {
+    public SimpleDarkOverlayView(Context context, PreferencesView preferences, View view) {
         super(context, preferences, view);
 
         getViewHolder().getLinearLayoutDetails().setVisibility(View.GONE);

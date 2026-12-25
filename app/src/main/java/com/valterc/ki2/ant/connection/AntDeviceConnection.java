@@ -19,8 +19,8 @@ import com.valterc.ki2.data.connection.ConnectionStatus;
 import com.valterc.ki2.data.device.DeviceId;
 import com.valterc.ki2.data.info.DataType;
 
-import java.util.LinkedList;
 import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +32,7 @@ public class AntDeviceConnection implements IAntDeviceConnection, IDeviceConnect
     private static final int MAX_RECONNECT_ATTEMPTS = 20;
     private static final int TIME_MS_MESSAGE_TIMEOUT = 30_000;
     private static final int TIME_S_CONNECTION_TRACKER_INTERVAL = 30;
+    private static final long TIME_MS_SLOW_RECONNECT_INTERVAL = 60_000L;
 
     private final AntManager antManager;
     private final DeviceId deviceId;
@@ -40,19 +41,20 @@ public class AntDeviceConnection implements IAntDeviceConnection, IDeviceConnect
     private final Queue<Pair<MessageFromAntType, AntMessageParcel>> messageQueue;
     private final ScheduledExecutorService executorService;
 
-    private ConnectionStatus connectionStatus;
-    private AntChannelWrapper antChannelWrapper;
-    private ITransportHandler transportHandler;
-    private long timestampLastMessage;
-    private int reconnectAttempts;
-    private boolean disconnected;
+    private volatile ConnectionStatus connectionStatus;
+    private volatile AntChannelWrapper antChannelWrapper;
+    private volatile ITransportHandler transportHandler;
+    private volatile long timestampLastMessage;
+    private volatile long timestampLastSlowReconnect;
+    private volatile int reconnectAttempts;
+    private volatile boolean disconnected;
 
     public AntDeviceConnection(AntManager antManager, DeviceId deviceId, ChannelConfiguration channelConfiguration, IDeviceConnectionListener deviceConnectionListener) {
         this.antManager = antManager;
         this.deviceId = deviceId;
         this.channelConfiguration = channelConfiguration;
         this.deviceConnectionListener = deviceConnectionListener;
-        this.messageQueue = new LinkedList<>();
+        this.messageQueue = new ConcurrentLinkedQueue<>();
         this.executorService = Executors.newSingleThreadScheduledExecutor();
 
         postConnectionStatus(deviceId, ConnectionStatus.NEW);
@@ -141,11 +143,19 @@ public class AntDeviceConnection implements IAntDeviceConnection, IDeviceConnect
             return;
         }
 
+        long now = System.currentTimeMillis();
         if (connectionStatus == ConnectionStatus.ESTABLISHED) {
-            if (System.currentTimeMillis() - timestampLastMessage > TIME_MS_MESSAGE_TIMEOUT) {
-                timestampLastMessage = System.currentTimeMillis();
+            if (now - timestampLastMessage > TIME_MS_MESSAGE_TIMEOUT) {
+                timestampLastMessage = now;
                 Timber.w("[%s] No ANT messages in last 30 seconds, restarting connection...", deviceId);
                 disconnectInternal();
+                connectOnce();
+            }
+        } else if (connectionStatus == ConnectionStatus.CLOSED) {
+            if (now - timestampLastSlowReconnect >= TIME_MS_SLOW_RECONNECT_INTERVAL) {
+                timestampLastSlowReconnect = now;
+                reconnectAttempts = MAX_RECONNECT_ATTEMPTS;
+                Timber.d("[%s] Periodic slow reconnect probe for closed ANT device", deviceId);
                 connectOnce();
             }
         }
@@ -242,9 +252,10 @@ public class AntDeviceConnection implements IAntDeviceConnection, IDeviceConnect
 
     public void sendAcknowledgedData(byte[] payload) throws RemoteException, AntCommandFailedException {
         AntChannelWrapper antChannelWrapper = this.antChannelWrapper;
-        if (antChannelWrapper != null) {
-            antChannelWrapper.sendAcknowledgedData(payload);
+        if (antChannelWrapper == null) {
+            throw new IllegalStateException("ANT channel is not open for device " + deviceId);
         }
+        antChannelWrapper.sendAcknowledgedData(payload);
     }
 
     public void setBroadcastData(byte[] payload) throws RemoteException {
@@ -268,6 +279,7 @@ public class AntDeviceConnection implements IAntDeviceConnection, IDeviceConnect
                 connectOnce();
                 return;
             }
+            timestampLastSlowReconnect = System.currentTimeMillis();
         }
 
         postConnectionStatus(deviceId, connectionStatus);

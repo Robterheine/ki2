@@ -13,6 +13,7 @@ import androidx.annotation.Nullable;
 
 import com.valterc.ki2.BuildConfig;
 import com.valterc.ki2.data.action.KarooActionEvent;
+import com.valterc.ki2.data.connection.ConnectionDataInfo;
 import com.valterc.ki2.data.connection.ConnectionInfo;
 import com.valterc.ki2.data.device.BatteryInfo;
 import com.valterc.ki2.data.device.DeviceId;
@@ -24,10 +25,12 @@ import com.valterc.ki2.data.shifting.ShiftingInfo;
 import com.valterc.ki2.data.switches.WirelessSwitchesInfo;
 import com.valterc.ki2.karoo.service.device.DeviceDataFrontend;
 import com.valterc.ki2.karoo.service.listeners.DataStreamWeakListenerList;
+import com.valterc.ki2.karoo.service.listeners.KeyedDataStreamWeakListenerList;
 import com.valterc.ki2.karoo.service.listeners.ServiceCallbackRegistration;
 import com.valterc.ki2.karoo.service.messages.CustomMessageClient;
 import com.valterc.ki2.services.IKi2Service;
 import com.valterc.ki2.services.Ki2Service;
+import com.valterc.ki2.services.callbacks.IConnectionDataInfoCallback;
 import com.valterc.ki2.services.callbacks.IMessageCallback;
 import com.valterc.ki2.services.callbacks.IPreferencesCallback;
 import com.valterc.ki2.services.callbacks.IScanCallback;
@@ -56,64 +59,62 @@ public class ServiceClient {
             registrationMessage.setUnregistered();
             registrationPreferences.setUnregistered();
             registrationScan.setUnregistered();
+            registrationConnectionDataInfo.setUnregistered();
             deviceDataFrontend.setService(service);
 
+            handler.removeCallbacks(rebindRunnable);
             handler.post(() -> {
                 maybeStartPreferencesEvents();
                 maybeStartMessageEvents();
                 maybeStartScanEvents();
+                maybeStartConnectionDataInfoEvents();
             });
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
             Timber.w("[%s] Service disconnected", name.getShortClassName());
-            service = null;
-
-            registrationMessage.setUnregistered();
-            registrationPreferences.setUnregistered();
-            registrationScan.setUnregistered();
-            deviceDataFrontend.setService(null);
-
-            if (disposed) {
-                return;
-            }
-
-            handler.postDelayed(() -> {
-                if (service == null) {
-                    Timber.w("Attempting to re-bind to service");
-                    context.unbindService(serviceConnection);
-                    attemptBindToService();
-                }
-            }, TIME_MS_ATTEMPT_REBIND);
+            handleDisconnect();
         }
 
         @Override
         public void onBindingDied(ComponentName name) {
             Timber.w("[%s] Service bind died", name.getShortClassName());
-            service = null;
+            handleDisconnect();
+        }
+    };
 
-            registrationMessage.setUnregistered();
-            registrationPreferences.setUnregistered();
-            registrationScan.setUnregistered();
-            deviceDataFrontend.setService(null);
+    private void handleDisconnect() {
+        service = null;
 
-            if (disposed) {
-                return;
+        registrationMessage.setUnregistered();
+        registrationPreferences.setUnregistered();
+        registrationScan.setUnregistered();
+        registrationConnectionDataInfo.setUnregistered();
+        deviceDataFrontend.setService(null);
+
+        if (disposed) {
+            return;
+        }
+
+        handler.removeCallbacks(rebindRunnable);
+        handler.postDelayed(rebindRunnable, TIME_MS_ATTEMPT_REBIND);
+    }
+
+    private final Runnable rebindRunnable = () -> {
+        if (!disposed && service == null) {
+            Timber.w("Attempting to re-bind to service");
+            try {
+                context.unbindService(serviceConnection);
+            } catch (IllegalArgumentException ignored) {
+                // Not currently bound
             }
-
-            handler.postDelayed(() -> {
-                if (service == null) {
-                    Timber.w("Attempting to re-bind to service");
-                    context.unbindService(serviceConnection);
-                    attemptBindToService();
-                }
-            }, TIME_MS_ATTEMPT_REBIND);
+            attemptBindToService();
         }
     };
 
     private IKi2Service service;
-    private boolean disposed;
+    private volatile boolean disposed;
 
     private final Context context;
     private final Handler handler;
@@ -121,6 +122,7 @@ public class ServiceClient {
     private final DataStreamWeakListenerList<Message> messageListeners;
     private final DataStreamWeakListenerList<PreferencesView> preferencesListeners;
     private final DataStreamWeakListenerList<DeviceId> scanListeners;
+    private final KeyedDataStreamWeakListenerList<DeviceId, ConnectionDataInfo> connectionDataInfoListeners;
     private final DeviceDataFrontend deviceDataFrontend;
 
     private final ServiceCallbackRegistration<IMessageCallback> registrationMessage = new ServiceCallbackRegistration<>(new IMessageCallback.Stub() {
@@ -148,10 +150,20 @@ public class ServiceClient {
         public void onScanResult(DeviceId deviceId) {
             handler.post(() -> {
                 scanListeners.pushData(deviceId);
-                maybeStopPreferencesEvents();
+                maybeStopScanEvents();
             });
         }
     }, callback -> service.registerScanListener(callback), callback -> service.unregisterScanListener(callback));
+
+    private final ServiceCallbackRegistration<IConnectionDataInfoCallback> registrationConnectionDataInfo = new ServiceCallbackRegistration<>(new IConnectionDataInfoCallback.Stub() {
+        @Override
+        public void onConnectionDataInfo(DeviceId deviceId, ConnectionDataInfo connectionDataInfo) {
+            handler.post(() -> {
+                connectionDataInfoListeners.pushData(deviceId, connectionDataInfo);
+                maybeStopConnectionDataInfoEvents();
+            });
+        }
+    }, callback -> service.registerConnectionDataInfoListener(callback), callback -> service.unregisterConnectionDataInfoListener(callback));
 
     public ServiceClient(Context context) {
         this.context = context;
@@ -160,6 +172,7 @@ public class ServiceClient {
         messageListeners = new DataStreamWeakListenerList<>();
         preferencesListeners = new DataStreamWeakListenerList<>();
         scanListeners = new DataStreamWeakListenerList<>();
+        connectionDataInfoListeners = new KeyedDataStreamWeakListenerList<>();
         customMessageClient = new CustomMessageClient(this, handler);
         deviceDataFrontend = new DeviceDataFrontend(context);
 
@@ -167,16 +180,24 @@ public class ServiceClient {
     }
 
     private void attemptBindToService() {
+        if (disposed) {
+            return;
+        }
         boolean result = context.bindService(Ki2Service.getIntent(), serviceConnection, Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT);
         Timber.i("Service bind result = %s", result);
-        if (!result) {
+        if (!result && !disposed) {
             handler.postDelayed(this::attemptBindToService, (int) (TIME_MS_ATTEMPT_BIND * (1 + 2 * Math.random())));
         }
     }
 
     public void dispose() {
         disposed = true;
-        context.unbindService(serviceConnection);
+        handler.removeCallbacksAndMessages(null);
+        try {
+            context.unbindService(serviceConnection);
+        } catch (IllegalArgumentException ignored) {
+            // Already unbound or never bound
+        }
         service = null;
     }
 
@@ -597,5 +618,33 @@ public class ServiceClient {
         }
 
         registrationScan.unregister();
+    }
+
+    public void registerConnectionDataInfoWeakListener(BiConsumer<DeviceId, ConnectionDataInfo> listener) {
+        handler.post(() -> {
+            connectionDataInfoListeners.addListener(listener);
+            maybeStartConnectionDataInfoEvents();
+        });
+    }
+
+    public void unregisterConnectionDataInfoWeakListener(BiConsumer<DeviceId, ConnectionDataInfo> listener) {
+        handler.post(() -> {
+            connectionDataInfoListeners.removeListener(listener);
+            maybeStopConnectionDataInfoEvents();
+        });
+    }
+
+    private void maybeStartConnectionDataInfoEvents() {
+        if (service == null || !connectionDataInfoListeners.hasListeners()) {
+            return;
+        }
+        registrationConnectionDataInfo.register();
+    }
+
+    private void maybeStopConnectionDataInfoEvents() {
+        if (service == null || connectionDataInfoListeners.hasListeners()) {
+            return;
+        }
+        registrationConnectionDataInfo.unregister();
     }
 }

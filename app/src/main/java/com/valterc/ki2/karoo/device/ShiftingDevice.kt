@@ -65,25 +65,34 @@ class ShiftingDevice(
 
     private val lock: ReentrantLock = ReentrantLock()
     private var timestampLastEmittedDataPoints: Instant? = null
+    @Volatile
+    private var cancelled: Boolean = false
 
     private val preferencesListener = Consumer<PreferencesView> { preferences: PreferencesView ->
-        preferencesView = preferences
+        lock.withLock {
+            preferencesView = preferences
+        }
     }
 
     fun connect(emitter: Emitter<DeviceEvent>) {
+        cancelled = false
+
         val devicePreferencesListener =
             BiConsumer<DeviceId, DevicePreferencesView> { deviceId: DeviceId, preferences: DevicePreferencesView ->
                 if (this@ShiftingDevice.deviceId != deviceId) {
                     return@BiConsumer
                 }
 
-                devicePreferencesView = preferences
-
-                if (!preferences.isEnabled(extensionContext.context)) {
-                    emitter.onNext(OnConnectionStatus(KarooConnectionStatus.DISABLED))
-                }
-
                 lock.withLock {
+                    if (cancelled) {
+                        return@withLock
+                    }
+                    devicePreferencesView = preferences
+
+                    if (!preferences.isEnabled(extensionContext.context)) {
+                        emitter.onNext(OnConnectionStatus(KarooConnectionStatus.DISABLED))
+                    }
+
                     shiftingGearingHelper.setDevicePreferences(preferences)
                     emitDataPoints(emitter)
                 }
@@ -95,41 +104,46 @@ class ShiftingDevice(
                     return@BiConsumer
                 }
 
-                this.connectionInfo = connectionInfo
-
-                devicePreferencesView?.let { devicePreferencesView ->
-                    if (!devicePreferencesView.isEnabled(extensionContext.context)) {
-                        emitter.onNext(OnConnectionStatus(KarooConnectionStatus.DISABLED))
-                        return@BiConsumer
+                lock.withLock {
+                    if (cancelled) {
+                        return@withLock
                     }
-                }
+                    this.connectionInfo = connectionInfo
 
-                when (connectionInfo.connectionStatus) {
-                    ConnectionStatus.INVALID -> emitter.onNext(
-                        OnConnectionStatus(KarooConnectionStatus.DISCONNECTED)
-                    )
+                    devicePreferencesView?.let { devicePreferencesView ->
+                        if (!devicePreferencesView.isEnabled(extensionContext.context)) {
+                            emitter.onNext(OnConnectionStatus(KarooConnectionStatus.DISABLED))
+                            return@withLock
+                        }
+                    }
 
-                    ConnectionStatus.NEW -> emitter.onNext(
-                        OnConnectionStatus(KarooConnectionStatus.SEARCHING)
-                    )
+                    when (connectionInfo.connectionStatus) {
+                        ConnectionStatus.INVALID -> emitter.onNext(
+                            OnConnectionStatus(KarooConnectionStatus.DISCONNECTED)
+                        )
 
-                    ConnectionStatus.CONNECTING -> emitter.onNext(
-                        OnConnectionStatus(KarooConnectionStatus.SEARCHING)
-                    )
+                        ConnectionStatus.NEW -> emitter.onNext(
+                            OnConnectionStatus(KarooConnectionStatus.SEARCHING)
+                        )
 
-                    ConnectionStatus.ESTABLISHED -> emitter.onNext(
-                        OnConnectionStatus(KarooConnectionStatus.CONNECTED)
-                    )
+                        ConnectionStatus.CONNECTING -> emitter.onNext(
+                            OnConnectionStatus(KarooConnectionStatus.SEARCHING)
+                        )
 
-                    ConnectionStatus.CLOSED -> emitter.onNext(
-                        OnConnectionStatus(KarooConnectionStatus.DISCONNECTED)
-                    )
+                        ConnectionStatus.ESTABLISHED -> emitter.onNext(
+                            OnConnectionStatus(KarooConnectionStatus.CONNECTED)
+                        )
 
-                    else -> emitter.onNext(OnConnectionStatus(KarooConnectionStatus.DISCONNECTED))
-                }
+                        ConnectionStatus.CLOSED -> emitter.onNext(
+                            OnConnectionStatus(KarooConnectionStatus.DISCONNECTED)
+                        )
 
-                if (connectionInfo.connectionStatus == ConnectionStatus.ESTABLISHED) {
-                    emitDataPoints(emitter)
+                        else -> emitter.onNext(OnConnectionStatus(KarooConnectionStatus.DISCONNECTED))
+                    }
+
+                    if (connectionInfo.connectionStatus == ConnectionStatus.ESTABLISHED) {
+                        emitDataPoints(emitter)
+                    }
                 }
             }
 
@@ -139,21 +153,26 @@ class ShiftingDevice(
                     return@BiConsumer
                 }
 
-                this.batteryInfo = batteryInfo
+                lock.withLock {
+                    if (cancelled) {
+                        return@withLock
+                    }
+                    this.batteryInfo = batteryInfo
 
-                val lowLevel = preferencesView?.getBatteryLevelLow(extensionContext.context)
-                val criticalLevel =
-                    preferencesView?.getBatteryLevelCritical(extensionContext.context)
+                    val lowLevel = preferencesView?.getBatteryLevelLow(extensionContext.context)
+                    val criticalLevel =
+                        preferencesView?.getBatteryLevelCritical(extensionContext.context)
 
-                batteryStatus = when {
-                    batteryInfo.value >= 80 -> BatteryStatus.NEW
-                    batteryInfo.value >= 60 -> BatteryStatus.GOOD
-                    criticalLevel != null && batteryInfo.value <= criticalLevel -> BatteryStatus.CRITICAL
-                    lowLevel != null && batteryInfo.value <= lowLevel -> BatteryStatus.LOW
-                    else -> BatteryStatus.OK
+                    batteryStatus = when {
+                        batteryInfo.value >= 80 -> BatteryStatus.NEW
+                        batteryInfo.value >= 60 -> BatteryStatus.GOOD
+                        criticalLevel != null && batteryInfo.value <= criticalLevel -> BatteryStatus.CRITICAL
+                        lowLevel != null && batteryInfo.value <= lowLevel -> BatteryStatus.LOW
+                        else -> BatteryStatus.OK
+                    }
+
+                    emitDataPoints(emitter)
                 }
-
-                emitDataPoints(emitter)
             }
 
         val shiftingInfoListener =
@@ -163,6 +182,9 @@ class ShiftingDevice(
                 }
 
                 lock.withLock {
+                    if (cancelled) {
+                        return@withLock
+                    }
                     shiftingGearingHelper.setShiftingInfo(shiftingInfo)
                     emitDataPoints(emitter)
                 }
@@ -175,6 +197,9 @@ class ShiftingDevice(
                 }
 
                 lock.withLock {
+                    if (cancelled) {
+                        return@withLock
+                    }
                     this.wirelessSwitchesInfo = wirelessSwitchesInfo
                     emitDataPoints(emitter)
                 }
@@ -204,9 +229,11 @@ class ShiftingDevice(
 
             while (true) {
                 lock.withLock {
-                    timestampLastEmittedDataPoints?.let { timestampLastEmittedDataPoints ->
-                        if (timestampLastEmittedDataPoints.isBefore(now().minusMillis(50_000))) {
-                            emitDataPoints(emitter)
+                    if (!cancelled) {
+                        timestampLastEmittedDataPoints?.let { timestampLastEmittedDataPoints ->
+                            if (timestampLastEmittedDataPoints.isBefore(now().minusMillis(50_000))) {
+                                emitDataPoints(emitter)
+                            }
                         }
                     }
                 }
@@ -217,6 +244,10 @@ class ShiftingDevice(
 
         emitter.setCancellable {
             Timber.i("[%s] Device disconnect", deviceId.uid)
+            lock.withLock {
+                cancelled = true
+            }
+            extensionContext.karooDeviceTracking.deviceDisconnect(deviceId)
             job.cancel()
             extensionContext.serviceClient.unregisterPreferencesWeakListener(preferencesListener)
             extensionContext.serviceClient.unregisterUnfilteredDevicePreferencesWeakListener(
@@ -238,7 +269,7 @@ class ShiftingDevice(
     }
 
     private fun emitDataPoints(emitter: Emitter<DeviceEvent>) {
-        if (devicePreferencesView?.isEnabled(extensionContext.context) == false || connectionInfo?.isConnected == false) {
+        if (cancelled || devicePreferencesView?.isEnabled(extensionContext.context) == false || connectionInfo?.isConnected == false) {
             return
         }
 

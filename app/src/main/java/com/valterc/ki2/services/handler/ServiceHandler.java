@@ -49,6 +49,10 @@ public class ServiceHandler {
         handler.postDelayed(runnable, delayMs);
     }
 
+    public void removeAction(Runnable runnable) {
+        handler.removeCallbacks(runnable);
+    }
+
     public void postRetriableAction(ThrowingRunnable runnable) {
         Consumer<Integer> retriableRunnable = new Consumer<Integer>() {
             @Override

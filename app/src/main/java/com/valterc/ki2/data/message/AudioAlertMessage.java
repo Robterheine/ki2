@@ -8,7 +8,7 @@ public class AudioAlertMessage extends Message {
     private static final String KEY_ADJUST_INTENSITY = "adjust-intensity";
 
     public static AudioAlertMessage parse(Message message) {
-        if (!message.getClassType().equals(AudioAlertMessage.class.getName())) {
+        if (message == null || message.getBundle() == null || !AudioAlertMessage.class.getName().equals(message.getClassType())) {
             return null;
         }
 

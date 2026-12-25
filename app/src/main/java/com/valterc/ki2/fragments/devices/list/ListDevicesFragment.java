@@ -45,11 +45,13 @@ public class ListDevicesFragment extends Fragment implements IKarooKeyListener {
     }
 
     @Override
-    public void onResume() {
-        super.onResume();
-        serviceBound = requireContext().bindService(Ki2Service.getIntent(), viewModel.getServiceConnection(), Context.BIND_AUTO_CREATE);
+    public void onStart() {
+        super.onStart();
         if (!serviceBound) {
-            Toast.makeText(getContext(), R.string.text_unable_to_communicate_with_service, Toast.LENGTH_LONG).show();
+            serviceBound = requireContext().bindService(Ki2Service.getIntent(), viewModel.getServiceConnection(), Context.BIND_AUTO_CREATE);
+            if (!serviceBound) {
+                Toast.makeText(getContext(), R.string.text_unable_to_communicate_with_service, Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -59,7 +61,11 @@ public class ListDevicesFragment extends Fragment implements IKarooKeyListener {
         if (serviceBound) {
             serviceBound = false;
             viewModel.stopReceivingData();
-            requireContext().unbindService(viewModel.getServiceConnection());
+            try {
+                requireContext().unbindService(viewModel.getServiceConnection());
+            } catch (IllegalArgumentException ignored) {
+                // Already unbound
+            }
         }
     }
 

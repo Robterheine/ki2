@@ -4,10 +4,10 @@ import android.content.Context;
 
 import com.valterc.ki2.data.device.DeviceId;
 
+import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
@@ -20,19 +20,16 @@ public class DevicePreferencesStore {
     public DevicePreferencesStore(Context context, BiConsumer<DeviceId, DevicePreferencesView> preferencesListener) {
         this.context = context;
         this.preferencesListener = preferencesListener;
-        this.preferencesEntryMap = new HashMap<>();
+        this.preferencesEntryMap = new ConcurrentHashMap<>();
     }
 
     public void setDevices(Collection<DeviceId> devices) {
-        Iterator<DeviceId> deviceIdIterator = preferencesEntryMap.keySet().iterator();
-        while (deviceIdIterator.hasNext()) {
-            DeviceId deviceId = deviceIdIterator.next();
+        for (DeviceId deviceId : new ArrayList<>(preferencesEntryMap.keySet())) {
             if (!devices.contains(deviceId)) {
-                DevicePreferencesEntry devicePreferencesEntry = preferencesEntryMap.get(deviceId);
+                DevicePreferencesEntry devicePreferencesEntry = preferencesEntryMap.remove(deviceId);
                 if (devicePreferencesEntry != null) {
                     devicePreferencesEntry.dispose();
                 }
-                deviceIdIterator.remove();
             }
         }
 
@@ -61,6 +58,15 @@ public class DevicePreferencesStore {
         DevicePreferencesEntry devicePreferencesEntry = preferencesEntryMap.remove(deviceId);
         if (devicePreferencesEntry != null) {
             devicePreferencesEntry.delete(context);
+        }
+    }
+
+    public void dispose() {
+        for (DeviceId deviceId : new ArrayList<>(preferencesEntryMap.keySet())) {
+            DevicePreferencesEntry entry = preferencesEntryMap.remove(deviceId);
+            if (entry != null) {
+                entry.dispose();
+            }
         }
     }
 

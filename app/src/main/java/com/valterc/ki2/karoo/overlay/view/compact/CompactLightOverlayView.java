@@ -1,14 +1,14 @@
 package com.valterc.ki2.karoo.overlay.view.compact;
 
+import android.content.Context;
 import android.view.View;
 
 import com.valterc.ki2.R;
 import com.valterc.ki2.data.preferences.PreferencesView;
-import com.valterc.ki2.karoo.Ki2ExtensionContext;
 
 public class CompactLightOverlayView extends CompactOverlayView {
 
-    public CompactLightOverlayView(Ki2ExtensionContext context, PreferencesView preferences, View view) {
+    public CompactLightOverlayView(Context context, PreferencesView preferences, View view) {
         super(context, preferences, view);
 
         getViewHolder().getOverlayView().setBackgroundResource(R.drawable.background_overlay_light);

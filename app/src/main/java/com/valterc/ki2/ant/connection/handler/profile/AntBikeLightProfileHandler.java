@@ -45,8 +45,8 @@ public class AntBikeLightProfileHandler implements IDeviceProfileHandler {
     private static final int BEAM_HIGH = 3;
 
     private static final int CONTROLLER_ID = 0x4B;
-    private static final long CONNECT_HANDSHAKE_RETRY_MS = 5_000L;
     private static final long OPTIMISTIC_COMMAND_GRACE_MS = 1_000L;
+    private static final int MAX_QUEUED_ACK_MESSAGES = 16;
 
     private final DeviceId deviceId;
     @SuppressWarnings("FieldCanBeLocal")
@@ -54,7 +54,10 @@ public class AntBikeLightProfileHandler implements IDeviceProfileHandler {
     private final IDeviceConnectionListener deviceConnectionListener;
     private final ManufacturerInfoBuilder manufacturerInfoBuilder;
     private final Queue<byte[]> pendingAcknowledgedMessages;
+    private final Object stateLock = new Object();
 
+    private volatile boolean receivedLightStatesPage;
+    private volatile int primaryLightIndex;
     private volatile int reportedLightIndex;
     private volatile int assignedLightIndex = 1;
     private volatile int lightType = BikeLightInfo.LIGHT_TYPE_HEADLIGHT;
@@ -65,10 +68,10 @@ public class AntBikeLightProfileHandler implements IDeviceProfileHandler {
     private volatile int supportedStandardModesMask;
     private volatile boolean highLowBeamSupported;
     private volatile boolean hasCommonPageBatteryStatus;
-    private volatile long lastConnectHandshakeTimestamp;
     private volatile long lastCommandTimestamp;
     private volatile int lastCommandSequenceNumber = -1;
     private int commandSequenceNumber;
+    private BikeLightCommand deferredCommandBeforeStatus;
 
     public AntBikeLightProfileHandler(
             DeviceId deviceId,
@@ -124,51 +127,72 @@ public class AntBikeLightProfileHandler implements IDeviceProfileHandler {
         int beam = payload[6] & 0x03;
         int mode = (payload[6] >> 2) & 0x3F;
 
-        this.reportedLightIndex = lightIndex;
-        this.radarSupported = radar;
-        this.lightType = type;
+        BikeLightInfo infoToEmit;
+        BikeLightCommand deferredCommand = null;
+        boolean emitBattery = false;
 
-        long now = System.currentTimeMillis();
-        boolean awaitingRecentCommandAck = lastCommandSequenceNumber >= 0
-                && echoedSequence != lastCommandSequenceNumber
-                && (!pendingAcknowledgedMessages.isEmpty() || (now - lastCommandTimestamp) < OPTIMISTIC_COMMAND_GRACE_MS);
-
-        if (!awaitingRecentCommandAck) {
-            this.currentBeamState = beam;
-            this.currentModeNumber = mode;
-            if (beam != BEAM_OFF && mode != 0) {
-                this.lastActiveModeNumber = mode;
+        synchronized (stateLock) {
+            if (lightIndex > 0) {
+                if (primaryLightIndex == 0) {
+                    primaryLightIndex = lightIndex;
+                } else if (lightIndex == 1 && primaryLightIndex != 1) {
+                    primaryLightIndex = 1;
+                } else if (lightIndex != primaryLightIndex) {
+                    Timber.d("[%s] Ignoring secondary sub-light status page (index=%d, primary=%d)", deviceId, lightIndex, primaryLightIndex);
+                    return;
+                }
+                this.assignedLightIndex = lightIndex;
             }
+
+            this.receivedLightStatesPage = true;
+            this.reportedLightIndex = lightIndex;
+            this.radarSupported = radar;
+            this.lightType = type;
+
+            long now = System.currentTimeMillis();
+            boolean awaitingRecentCommandAck = lastCommandSequenceNumber >= 0
+                    && echoedSequence != lastCommandSequenceNumber
+                    && (!pendingAcknowledgedMessages.isEmpty() || (now - lastCommandTimestamp) < OPTIMISTIC_COMMAND_GRACE_MS);
+
+            boolean confirmed = !awaitingRecentCommandAck;
+            if (confirmed) {
+                this.currentBeamState = beam;
+                this.currentModeNumber = mode;
+                if (beam != BEAM_OFF && mode != 0) {
+                    this.lastActiveModeNumber = mode;
+                }
+            }
+
+            if (deferredCommandBeforeStatus != null) {
+                deferredCommand = deferredCommandBeforeStatus;
+                deferredCommandBeforeStatus = null;
+            }
+
+            emitBattery = !hasCommonPageBatteryStatus;
+            infoToEmit = new BikeLightInfo(type, radar, this.currentBeamState, this.currentModeNumber, confirmed);
         }
 
-        if (lightIndex > 0) {
-            this.assignedLightIndex = lightIndex;
-        } else {
-            if (now - lastConnectHandshakeTimestamp >= CONNECT_HANDSHAKE_RETRY_MS
-                    && pendingAcknowledgedMessages.isEmpty()) {
-                lastConnectHandshakeTimestamp = now;
-                pendingAcknowledgedMessages.offer(buildConnectCommandPayload());
-            }
-        }
-
-        if (!hasCommonPageBatteryStatus) {
+        if (emitBattery) {
             Integer percentage = batteryPercentageFromStatus(batteryWarning);
             if (percentage != null) {
                 deviceConnectionListener.onData(deviceId, DataType.BATTERY, new BatteryInfo(percentage));
             }
         }
 
-        deviceConnectionListener.onData(
-                deviceId,
-                DataType.BIKE_LIGHT,
-                new BikeLightInfo(type, radar, this.currentBeamState, this.currentModeNumber));
+        deviceConnectionListener.onData(deviceId, DataType.BIKE_LIGHT, infoToEmit);
+
+        if (deferredCommand != null) {
+            applyBikeLightCommand(deferredCommand);
+        }
     }
 
     private void handleLightCapabilitiesPage(byte[] payload) {
-        this.highLowBeamSupported = ((payload[2] >> 1) & 0x01) == 1;
-        int mask = ((payload[6] & 0x7F) << 8) | (payload[5] & 0xFF);
-        if (mask != 0) {
-            this.supportedStandardModesMask = mask;
+        synchronized (stateLock) {
+            this.highLowBeamSupported = ((payload[2] >> 1) & 0x01) == 1;
+            int mask = ((payload[6] & 0x7F) << 8) | (payload[5] & 0xFF);
+            if (mask != 0) {
+                this.supportedStandardModesMask = mask;
+            }
         }
     }
 
@@ -246,7 +270,7 @@ public class AntBikeLightProfileHandler implements IDeviceProfileHandler {
         return data;
     }
 
-    private synchronized byte[] buildLightSettingsPayload(int targetBeam, int targetModeNumber) {
+    private byte[] buildLightSettingsPayloadLocked(int targetBeam, int targetModeNumber) {
         commandSequenceNumber = (commandSequenceNumber + 1) & 0xFF;
         if (commandSequenceNumber == 0 || commandSequenceNumber == 0xFF) {
             commandSequenceNumber = 1;
@@ -340,6 +364,13 @@ public class AntBikeLightProfileHandler implements IDeviceProfileHandler {
         return modes.get(0);
     }
 
+    private void enqueueAcknowledgedPayload(byte[] payload) {
+        while (pendingAcknowledgedMessages.size() >= MAX_QUEUED_ACK_MESSAGES) {
+            pendingAcknowledgedMessages.poll();
+        }
+        pendingAcknowledgedMessages.offer(payload);
+    }
+
     private void applyBikeLightCommand(BikeLightCommand command) {
         if (command == null || command == BikeLightCommand.UNKNOWN) {
             return;
@@ -347,65 +378,77 @@ public class AntBikeLightProfileHandler implements IDeviceProfileHandler {
 
         int targetBeam;
         int targetMode;
+        BikeLightInfo optimisticInfo;
 
-        switch (command) {
-            case TOGGLE:
-                boolean isCurrentlyOn = this.currentBeamState != BEAM_OFF && this.currentModeNumber != 0;
-                if (isCurrentlyOn) {
-                    targetBeam = BEAM_OFF;
-                    targetMode = 0;
-                } else {
+        synchronized (stateLock) {
+            if (!receivedLightStatesPage) {
+                deferredCommandBeforeStatus = command;
+                Timber.i("[%s] Holding ANT+ Bike Light command %s until initial status page arrives", deviceId, command);
+                return;
+            }
+
+            switch (command) {
+                case TOGGLE:
+                    boolean isCurrentlyOn = this.currentBeamState != BEAM_OFF && this.currentModeNumber != 0;
+                    if (isCurrentlyOn) {
+                        targetBeam = BEAM_OFF;
+                        targetMode = 0;
+                    } else {
+                        targetMode = resolveDefaultOnMode();
+                        targetBeam = (highLowBeamSupported && targetMode == 1) ? BEAM_HIGH : BEAM_NORMAL;
+                    }
+                    break;
+
+                case TURN_ON:
                     targetMode = resolveDefaultOnMode();
                     targetBeam = (highLowBeamSupported && targetMode == 1) ? BEAM_HIGH : BEAM_NORMAL;
-                }
-                break;
+                    break;
 
-            case STEADY_HIGH:
-                targetMode = resolveSteadyHighMode();
-                targetBeam = (highLowBeamSupported && targetMode == 1) ? BEAM_HIGH : BEAM_NORMAL;
-                break;
+                case STEADY_HIGH:
+                    targetMode = resolveSteadyHighMode();
+                    targetBeam = (highLowBeamSupported && targetMode == 1) ? BEAM_HIGH : BEAM_NORMAL;
+                    break;
 
-            case STEADY_LOW:
-                targetMode = resolveSteadyLowMode();
-                targetBeam = BEAM_NORMAL;
-                break;
+                case STEADY_LOW:
+                    targetMode = resolveSteadyLowMode();
+                    targetBeam = BEAM_NORMAL;
+                    break;
 
-            case FLASH:
-                targetMode = resolveFlashMode();
-                targetBeam = BEAM_NORMAL;
-                break;
+                case FLASH:
+                    targetMode = resolveFlashMode();
+                    targetBeam = BEAM_NORMAL;
+                    break;
 
-            case CYCLE_MODE:
-                targetMode = resolveNextCycleMode();
-                targetBeam = (highLowBeamSupported && targetMode == 1) ? BEAM_HIGH : BEAM_NORMAL;
-                break;
+                case CYCLE_MODE:
+                    targetMode = resolveNextCycleMode();
+                    targetBeam = (highLowBeamSupported && targetMode == 1) ? BEAM_HIGH : BEAM_NORMAL;
+                    break;
 
-            case OFF:
-                targetBeam = BEAM_OFF;
-                targetMode = 0;
-                break;
+                case OFF:
+                    targetBeam = BEAM_OFF;
+                    targetMode = 0;
+                    break;
 
-            default:
-                return;
+                default:
+                    return;
+            }
+
+            // Atomically update optimistic state and command sequence under stateLock
+            this.currentBeamState = targetBeam;
+            this.currentModeNumber = targetMode;
+            if (targetBeam != BEAM_OFF && targetMode != 0) {
+                this.lastActiveModeNumber = targetMode;
+            }
+
+            if (this.reportedLightIndex == 0) {
+                enqueueAcknowledgedPayload(buildConnectCommandPayload());
+            }
+
+            enqueueAcknowledgedPayload(buildLightSettingsPayloadLocked(targetBeam, targetMode));
+            optimisticInfo = new BikeLightInfo(this.lightType, this.radarSupported, targetBeam, targetMode, false);
         }
 
-        // Optimistically update local state so rapid consecutive presses respond deterministically
-        this.currentBeamState = targetBeam;
-        this.currentModeNumber = targetMode;
-        if (targetBeam != BEAM_OFF && targetMode != 0) {
-            this.lastActiveModeNumber = targetMode;
-        }
-
-        if (this.reportedLightIndex == 0) {
-            lastConnectHandshakeTimestamp = System.currentTimeMillis();
-            pendingAcknowledgedMessages.offer(buildConnectCommandPayload());
-        }
-
-        pendingAcknowledgedMessages.offer(buildLightSettingsPayload(targetBeam, targetMode));
-        deviceConnectionListener.onData(
-                deviceId,
-                DataType.BIKE_LIGHT,
-                new BikeLightInfo(this.lightType, this.radarSupported, targetBeam, targetMode));
+        deviceConnectionListener.onData(deviceId, DataType.BIKE_LIGHT, optimisticInfo);
         Timber.i("[%s] Queued ANT+ Bike Light command %s (beam=%d, mode=%d)", deviceId, command, targetBeam, targetMode);
     }
 

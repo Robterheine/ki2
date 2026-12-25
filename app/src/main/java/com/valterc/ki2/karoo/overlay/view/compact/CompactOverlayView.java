@@ -1,5 +1,6 @@
 package com.valterc.ki2.karoo.overlay.view.compact;
 
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -15,7 +16,6 @@ import com.valterc.ki2.data.preferences.device.DevicePreferencesView;
 import com.valterc.ki2.data.shifting.ShiftingInfo;
 import com.valterc.ki2.data.shifting.UpcomingSynchroShiftType;
 import com.valterc.ki2.data.switches.WirelessSwitchesInfo;
-import com.valterc.ki2.karoo.Ki2ExtensionContext;
 import com.valterc.ki2.karoo.overlay.view.BaseOverlayView;
 import com.valterc.ki2.karoo.shifting.BuzzerTracking;
 import com.valterc.ki2.karoo.shifting.ShiftingGearingHelper;
@@ -33,9 +33,9 @@ public abstract class CompactOverlayView extends BaseOverlayView<CompactOverlayV
 
     private long timestampBlinkStart;
 
-    public CompactOverlayView(Ki2ExtensionContext ki2Context, PreferencesView preferences, View view) {
-        super(ki2Context.getContext(), preferences, new CompactOverlayViewHolder(view));
-        shiftingGearingHelper = new ShiftingGearingHelper(ki2Context.getContext());
+    public CompactOverlayView(Context context, PreferencesView preferences, View view) {
+        super(context, preferences, new CompactOverlayViewHolder(view));
+        shiftingGearingHelper = new ShiftingGearingHelper(context);
         buzzerTracking = new BuzzerTracking();
         handler = new Handler(Looper.getMainLooper());
     }

@@ -30,7 +30,6 @@ import com.valterc.ki2.data.switches.SwitchType;
 import com.valterc.ki2.data.switches.WirelessSwitchBatteryLevel;
 import com.valterc.ki2.data.switches.WirelessSwitchInfo;
 import com.valterc.ki2.data.switches.WirelessSwitchesInfo;
-import com.valterc.ki2.karoo.Ki2ExtensionContext;
 import com.valterc.ki2.karoo.overlay.view.IOverlayView;
 import com.valterc.ki2.karoo.overlay.view.builder.OverlayViewBuilderEntry;
 import com.valterc.ki2.karoo.overlay.view.builder.OverlayViewBuilderRegistry;
@@ -65,7 +64,6 @@ public class OverlayOpacityDialogFragment extends DialogFragment {
         PreferencesView preferencesView = new PreferencesView(requireContext());
 
         LinearLayout linearLayoutContainer = view.findViewById(R.id.viewstub_overlay_opacity_view_container);
-        Ki2ExtensionContext ki2Context = new Ki2ExtensionContext("ki2", requireContext());
         OverlayViewBuilderEntry entry = OverlayViewBuilderRegistry.getBuilder(requireArguments().getString(PARAMETER_THEME));
         View viewOverlay = inflater.inflate(Objects.requireNonNull(entry).getLayoutId(), linearLayoutContainer, false);
 
@@ -78,7 +76,7 @@ public class OverlayOpacityDialogFragment extends DialogFragment {
                 new WirelessSwitchInfo(1, SwitchType.ROAD_SHIFTER, SwitchSide.LEFT, WirelessSwitchBatteryLevel.HIGH),
                 new WirelessSwitchInfo(2, SwitchType.ROAD_SHIFTER, SwitchSide.RIGHT, WirelessSwitchBatteryLevel.MID)));
 
-        IOverlayView overlayView = entry.createOverlayView(ki2Context, preferencesView, viewOverlay);
+        IOverlayView overlayView = entry.createOverlayView(requireContext(), preferencesView, viewOverlay);
         overlayView.updateView(connectionInfo, devicePreferencesView, batteryInfo, shiftingInfo, wirelessSwitchesInfo);
         overlayView.setAlpha(requireArguments().getFloat(PARAMETER_OPACITY));
         viewOverlay.setElevation(0);

@@ -118,7 +118,7 @@
         app:layout_constraintRight_toRightOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/button_update_overlay_update"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -126,7 +126,9 @@
             android:layout_marginEnd="12dp"
             android:backgroundTint="@color/ki2_accent"
             android:contentDescription="@string/text_update_ki2"
-            android:minHeight="56dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="44dp"
             android:text="@string/text_update_ki2"
             android:textColor="@color/ki2_accent_on"
             app:icon="@drawable/ic_update"

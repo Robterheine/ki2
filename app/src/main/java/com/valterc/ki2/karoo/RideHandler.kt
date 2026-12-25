@@ -27,4 +27,6 @@ abstract class RideHandler(protected val extensionContext: Ki2ExtensionContext) 
 
     protected open fun onRideEnd() {}
 
+    open fun dispose() {}
+
 }

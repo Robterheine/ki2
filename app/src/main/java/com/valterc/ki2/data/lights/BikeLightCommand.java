@@ -13,7 +13,8 @@ public enum BikeLightCommand implements Parcelable {
     STEADY_LOW(3),
     FLASH(4),
     CYCLE_MODE(5),
-    OFF(6);
+    OFF(6),
+    TURN_ON(7);
 
     public static final Creator<BikeLightCommand> CREATOR = new Creator<>() {
         @Override

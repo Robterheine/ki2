@@ -7,12 +7,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.Binder;
 import android.os.IBinder;
 import android.os.IInterface;
+import android.os.Parcel;
 import android.os.Parcelable;
+import android.os.Process;
 import android.os.RemoteCallbackList;
 import android.os.RemoteException;
 
+import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 import com.valterc.ki2.R;
@@ -35,6 +40,7 @@ import com.valterc.ki2.data.device.DeviceType;
 import com.valterc.ki2.data.info.DataType;
 import com.valterc.ki2.data.info.ManufacturerInfo;
 import com.valterc.ki2.data.lights.BikeLightCommand;
+import com.valterc.ki2.data.lights.BikeLightInfo;
 import com.valterc.ki2.data.message.Message;
 import com.valterc.ki2.data.message.MessageManager;
 import com.valterc.ki2.data.message.RideStatusMessage;
@@ -72,6 +78,8 @@ import com.valterc.ki2.update.post.PostUpdateContext;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -118,7 +126,30 @@ public class Ki2Service extends Service implements IAntScanListener, IDeviceConn
     private final RemoteCallbackList<IDevicePreferencesCallback> callbackListDevicePreferences
             = new RemoteCallbackList<>();
 
+    private static final long RECONNECT_BROADCAST_MIN_INTERVAL_MS = 5_000L;
+    private static final long DEFERRED_LIGHT_CONNECT_DELAY_MS = 5_000L;
+
+    public static BikeLightCommand resolveGroupBikeLightCommand(BikeLightCommand requestedCommand, Collection<BikeLightInfo> connectedLightInfos) {
+        if (requestedCommand != BikeLightCommand.TOGGLE || connectedLightInfos == null || connectedLightInfos.isEmpty()) {
+            return requestedCommand;
+        }
+        for (BikeLightInfo info : connectedLightInfos) {
+            if (info != null && info.isActive()) {
+                return BikeLightCommand.OFF;
+            }
+        }
+        return BikeLightCommand.TURN_ON;
+    }
+
     private final IKi2Service.Stub binder = new IKi2Service.Stub() {
+        @Override
+        public boolean onTransact(int code, @NonNull Parcel data, Parcel reply, int flags) throws RemoteException {
+            if (Binder.getCallingUid() != Process.myUid()) {
+                throw new SecurityException("Unauthorized caller UID for Ki2Service: " + Binder.getCallingUid());
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+
         @Override
         public void registerConnectionDataInfoListener(IConnectionDataInfoCallback callback) {
             if (callback == null) {
@@ -542,20 +573,23 @@ public class Ki2Service extends Service implements IAntScanListener, IDeviceConn
         }
     };
 
+    private volatile long lastReconnectBroadcastTimestamp;
+    private List<DeviceId> activeShiftingDevices = Collections.emptyList();
+    private List<DeviceId> deferredBikeLightDevices = Collections.emptyList();
+    private final Runnable connectDeferredLightsRunnable = this::connectDeferredBikeLights;
+
     private final BroadcastReceiver receiverReconnectDevices = new BroadcastReceiver() {
         @Override
         public void onReceive(final Context context, final Intent intent) {
+            long now = System.currentTimeMillis();
+            if (now - lastReconnectBroadcastTimestamp < RECONNECT_BROADCAST_MIN_INTERVAL_MS) {
+                Timber.d("Ignoring rate-limited reconnect devices broadcast");
+                return;
+            }
+            lastReconnectBroadcastTimestamp = now;
             Timber.i("Received reconnect devices broadcast");
             serviceHandler.postRetriableAction(() -> antConnectionManager.restartClosedConnections(Ki2Service.this));
             serviceHandler.postRetriableAction(Ki2Service.this::processConnections);
-        }
-    };
-
-    private final BroadcastReceiver receiverInRide = new BroadcastReceiver() {
-        @Override
-        public void onReceive(final Context context, final Intent intent) {
-            Timber.i("Received In Ride broadcast");
-            serviceHandler.postRetriableAction(() -> onMessage(new RideStatusMessage(RideStatus.ONGOING)));
         }
     };
 
@@ -600,14 +634,15 @@ public class Ki2Service extends Service implements IAntScanListener, IDeviceConn
         devicePreferencesStore.setDevices(deviceStore.getDevices());
 
 
-        registerReceiver(receiverReconnectDevices, new IntentFilter("io.hammerhead.action.RECONNECT_DEVICES"), Context.RECEIVER_EXPORTED);
-        registerReceiver(receiverInRide, new IntentFilter("io.hammerhead.action.IN_RIDE"), Context.RECEIVER_EXPORTED);
+        ContextCompat.registerReceiver(this, receiverReconnectDevices, new IntentFilter("io.hammerhead.action.RECONNECT_DEVICES"), ContextCompat.RECEIVER_EXPORTED);
         Timber.i("Service created");
     }
 
     @Override
     public void onDestroy() {
         Timber.i("Service destroyed");
+        serviceHandler.removeAction(connectDeferredLightsRunnable);
+        antScanner.stopScan();
         antConnectionManager.disconnectAll();
 
         antManager.dispose();
@@ -623,16 +658,27 @@ public class Ki2Service extends Service implements IAntScanListener, IDeviceConn
         callbackListConnectionInfo.kill();
         callbackListAction.kill();
         callbackListMessage.kill();
+        callbackListPreferences.kill();
+        callbackListDevicePreferences.kill();
         backgroundUpdateChecker.dispose();
 
+        if (preferencesStore != null) {
+            preferencesStore.dispose();
+        }
+        if (devicePreferencesStore != null) {
+            devicePreferencesStore.dispose();
+        }
         if (karooRideStateListener != null) {
             karooRideStateListener.dispose();
         }
 
         serviceHandler.dispose();
 
-        unregisterReceiver(receiverReconnectDevices);
-        unregisterReceiver(receiverInRide);
+        try {
+            unregisterReceiver(receiverReconnectDevices);
+        } catch (IllegalArgumentException ignored) {
+            // Already unregistered
+        }
         super.onDestroy();
     }
 
@@ -668,13 +714,57 @@ public class Ki2Service extends Service implements IAntScanListener, IDeviceConn
                         .filter(deviceId -> new DevicePreferences(this, deviceId).isEnabled())
                         .collect(Collectors.toList());
 
+                List<DeviceId> shiftingDevices = enabledDevices.stream()
+                        .filter(deviceId -> deviceId.getDeviceType() != DeviceType.ANT_BIKE_LIGHT)
+                        .sorted(Comparator.comparingInt(deviceId -> new DevicePreferences(this, deviceId).getPriority()))
+                        .collect(Collectors.toList());
+
+                List<DeviceId> bikeLightDevices = enabledDevices.stream()
+                        .filter(deviceId -> deviceId.getDeviceType() == DeviceType.ANT_BIKE_LIGHT)
+                        .collect(Collectors.toList());
+
                 connectionsDataManager.addConnections(enabledDevices);
-                antConnectionManager.connectOnly(enabledDevices, this);
+                serviceHandler.removeAction(connectDeferredLightsRunnable);
+
+                // Disconnect removed/disabled devices without interrupting active ones
+                antConnectionManager.disconnectExcept(enabledDevices);
+
+                activeShiftingDevices = shiftingDevices;
+                antConnectionManager.connect(shiftingDevices, this);
+
+                if (bikeLightDevices.isEmpty()) {
+                    deferredBikeLightDevices = Collections.emptyList();
+                } else if (shiftingDevices.isEmpty() || antConnectionManager.areAllSettled(shiftingDevices)) {
+                    deferredBikeLightDevices = Collections.emptyList();
+                    antConnectionManager.connect(bikeLightDevices, this);
+                } else {
+                    // Defer ANT+ Bike Light channels until shifting devices settle so Di2 gets channel priority
+                    deferredBikeLightDevices = bikeLightDevices;
+                    serviceHandler.postDelayedAction(connectDeferredLightsRunnable, DEFERRED_LIGHT_CONNECT_DELAY_MS);
+                }
+
                 connectionsDataManager.setConnections(enabledDevices);
             }
         } else {
+            serviceHandler.removeAction(connectDeferredLightsRunnable);
+            activeShiftingDevices = Collections.emptyList();
+            deferredBikeLightDevices = Collections.emptyList();
             antConnectionManager.disconnectAll();
             connectionsDataManager.clearConnections();
+        }
+    }
+
+    private void connectDeferredBikeLights() {
+        serviceHandler.removeAction(connectDeferredLightsRunnable);
+        if (deferredBikeLightDevices.isEmpty() || !antManager.isAntServiceReady()) {
+            return;
+        }
+        List<DeviceId> toConnect = new ArrayList<>(deferredBikeLightDevices);
+        deferredBikeLightDevices = Collections.emptyList();
+        try {
+            antConnectionManager.connect(toConnect, this);
+        } catch (Exception e) {
+            Timber.e(e, "Unable to connect deferred bike light devices");
         }
     }
 
@@ -687,7 +777,9 @@ public class Ki2Service extends Service implements IAntScanListener, IDeviceConn
             return 0;
         }
 
-        int sentCount = 0;
+        List<DeviceId> establishedLights = new ArrayList<>();
+        List<BikeLightInfo> connectedLightInfos = new ArrayList<>();
+
         for (DeviceId deviceId : deviceStore.getDevices()) {
             if (deviceId.getDeviceType() != DeviceType.ANT_BIKE_LIGHT) {
                 continue;
@@ -697,11 +789,34 @@ public class Ki2Service extends Service implements IAntScanListener, IDeviceConn
             }
             IAntDeviceConnection connection = antConnectionManager.getConnection(deviceId);
             if (connection != null && connection.getConnectionStatus() == ConnectionStatus.ESTABLISHED) {
+                establishedLights.add(deviceId);
+                Object data = connectionsDataManager.getData(deviceId, DataType.BIKE_LIGHT);
+                if (data instanceof BikeLightInfo) {
+                    connectedLightInfos.add((BikeLightInfo) data);
+                }
+            } else if (antManager != null && antManager.isAntServiceReady()) {
+                // Immediately retry searching for disconnected lights when the rider presses a light button
+                serviceHandler.postAction(() -> {
+                    connectionsDataManager.addConnection(deviceId);
+                    antConnectionManager.connect(deviceId, Ki2Service.this, false);
+                });
+            }
+        }
+
+        if (establishedLights.isEmpty()) {
+            return 0;
+        }
+
+        BikeLightCommand effectiveCommand = resolveGroupBikeLightCommand(command, connectedLightInfos);
+        int sentCount = 0;
+        for (DeviceId deviceId : establishedLights) {
+            IAntDeviceConnection connection = antConnectionManager.getConnection(deviceId);
+            if (connection != null && connection.getConnectionStatus() == ConnectionStatus.ESTABLISHED) {
                 try {
-                    connection.sendCommand(CommandType.BIKE_LIGHT_MODE, command);
+                    connection.sendCommand(CommandType.BIKE_LIGHT_MODE, effectiveCommand);
                     sentCount++;
                 } catch (Exception e) {
-                    Timber.e(e, "Unable to send light command %s to device %s", command, deviceId);
+                    Timber.e(e, "Unable to send light command %s to device %s", effectiveCommand, deviceId);
                 }
             }
         }
@@ -750,6 +865,13 @@ public class Ki2Service extends Service implements IAntScanListener, IDeviceConn
             broadcastData(callbackListConnectionDataInfo,
                     () -> connectionsDataManager.buildConnectionDataInfo(deviceId),
                     (callback, connectionDataInfo) -> callback.onConnectionDataInfo(deviceId, connectionDataInfo));
+        }
+
+        if (deviceId.getDeviceType() != DeviceType.ANT_BIKE_LIGHT
+                && (connectionStatus == ConnectionStatus.ESTABLISHED || connectionStatus == ConnectionStatus.CLOSED)
+                && !deferredBikeLightDevices.isEmpty()
+                && antConnectionManager.areAllSettled(activeShiftingDevices)) {
+            connectDeferredBikeLights();
         }
     }
 

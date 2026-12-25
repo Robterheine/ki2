@@ -258,4 +258,9 @@
     <string name="bonus_action_bike_lights_off">Bike Lights: Off</string>
     <string name="bonus_action_toggle_rain_lock">Toggle Rain Lock</string>
     <string name="bonus_action_toggle_overlay">Toggle Overlay</string>
+    <string name="text_bike_lights_status_on">On</string>
+    <string name="text_bike_lights_status_unconfirmed">Light change unconfirmed</string>
+    <string name="text_bike_lights_status_partial">%1$d/%2$d lights confirmed</string>
+    <string name="text_bluetooth_permission_open_settings">Open Settings</string>
+    <string name="text_bluetooth_device_auto">Auto-select paired phone</string>
 </resources>

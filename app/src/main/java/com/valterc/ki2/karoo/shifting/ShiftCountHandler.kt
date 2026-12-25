@@ -66,6 +66,8 @@ class ShiftCountHandler(extensionContext: Ki2ExtensionContext) : RideHandler(ext
             shiftingInfoConsumer
         )
 
+        lastReceivedShiftingInfo = null
+        previouslyUsedShiftingInfo = null
         frontShiftCount = 0
         rearShiftCount = 0
     }

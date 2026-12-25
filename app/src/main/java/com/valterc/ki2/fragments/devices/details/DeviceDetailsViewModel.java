@@ -4,7 +4,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.ServiceConnection;
 import android.os.IBinder;
-import android.os.RemoteException;
 
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
@@ -40,12 +39,6 @@ public class DeviceDetailsViewModel extends ViewModel {
 
             IKi2Service ki2Service = IKi2Service.Stub.asInterface(binder);
             service.postValue(ki2Service);
-
-            try {
-                ki2Service.registerConnectionDataInfoListener(connectionDataInfoCallback);
-            } catch (RemoteException e) {
-                Timber.e("Unable to register connection data info listener");
-            }
         }
 
         @Override

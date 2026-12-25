@@ -21,6 +21,9 @@ import io.hammerhead.karooext.models.UpdateGraphicConfig
 import io.hammerhead.karooext.models.ViewConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.function.BiConsumer
 
@@ -28,76 +31,66 @@ import java.util.function.BiConsumer
 class ShiftingModeDataType(private val extensionContext: Ki2ExtensionContext) :
     DataTypeImpl(extensionContext.extension, "DATATYPE_SHIFTING_MODE") {
 
-    private val glance = GlanceRemoteViews()
-    private var deviceId: DeviceId? = null
-    private var connectionInfo: ConnectionInfo? = null
-    private var shiftingInfo: ShiftingInfo? = null
+    private data class ViewState(
+        val deviceId: DeviceId? = null,
+        val connectionInfo: ConnectionInfo? = null,
+        val shiftingInfo: ShiftingInfo? = null
+    )
 
     override fun startView(context: Context, config: ViewConfig, emitter: ViewEmitter) {
-        val emitter = ThrottledViewEmitter(emitter)
+        val throttledEmitter = ThrottledViewEmitter(emitter)
+        val glance = GlanceRemoteViews()
+        val state = MutableStateFlow(ViewState())
 
-        emitter.onNext(UpdateGraphicConfig(showHeader = true))
-        emitter.onNext(ShowCustomStreamState(message = "", color = null))
+        throttledEmitter.onNext(UpdateGraphicConfig(showHeader = true))
+        throttledEmitter.onNext(ShowCustomStreamState(message = "", color = null))
 
         val connectionInfoListener =
             BiConsumer<DeviceId, ConnectionInfo> { deviceId: DeviceId, connectionInfo: ConnectionInfo ->
-                this.deviceId = deviceId
-                this.connectionInfo = connectionInfo
-                CoroutineScope(Dispatchers.IO).launch {
-                    emitViewUpdate(context, config, emitter)
-                }
+                state.update { it.copy(deviceId = deviceId, connectionInfo = connectionInfo) }
             }
 
         val shiftingInfoConsumer =
             BiConsumer<DeviceId, ShiftingInfo> { _: DeviceId, shiftingInfo: ShiftingInfo ->
-                this.shiftingInfo = shiftingInfo
-                CoroutineScope(Dispatchers.IO).launch {
-                    emitViewUpdate(context, config, emitter)
-                }
+                state.update { it.copy(shiftingInfo = shiftingInfo) }
             }
 
-        extensionContext.serviceClient.registerConnectionInfoWeakListener(
-            connectionInfoListener
-        )
-        extensionContext.serviceClient.registerShiftingInfoWeakListener(
-            shiftingInfoConsumer
-        )
+        val job = CoroutineScope(Dispatchers.IO).launch {
+            state.collectLatest { current ->
+                val shiftingInfo = current.shiftingInfo
+                val deviceId = current.deviceId
 
-        emitter.setCancellable {
-            extensionContext.serviceClient.unregisterConnectionInfoWeakListener(
-                connectionInfoListener
-            )
-            extensionContext.serviceClient.unregisterShiftingInfoWeakListener(
-                shiftingInfoConsumer
-            )
+                val compositionResult =
+                    if (deviceId != null && current.connectionInfo?.isConnected == true && shiftingInfo != null) {
+                        glance.compose(context, DpSize.Unspecified) {
+                            TextView(
+                                shiftingInfo.shiftingMode.mode,
+                                config.alignment,
+                                config.textSize,
+                                actionSendBroadcast(ChangeShiftModeReceiver.getIntent(context, deviceId))
+                            )
+                        }
+                    } else if (current.connectionInfo?.isClosed == true) {
+                        glance.compose(context, DpSize.Unspecified) {
+                            NotAvailable(dataAlignment = config.alignment)
+                        }
+                    } else {
+                        glance.compose(context, DpSize.Unspecified) {
+                            Waiting(dataAlignment = config.alignment)
+                        }
+                    }
+
+                throttledEmitter.updateView(compositionResult.remoteViews)
+            }
+        }
+
+        extensionContext.serviceClient.registerConnectionInfoWeakListener(connectionInfoListener)
+        extensionContext.serviceClient.registerShiftingInfoWeakListener(shiftingInfoConsumer)
+
+        throttledEmitter.setCancellable {
+            job.cancel()
+            extensionContext.serviceClient.unregisterConnectionInfoWeakListener(connectionInfoListener)
+            extensionContext.serviceClient.unregisterShiftingInfoWeakListener(shiftingInfoConsumer)
         }
     }
-
-    private suspend fun emitViewUpdate(context: Context, config: ViewConfig, emitter: ThrottledViewEmitter) {
-        val shiftingInfo = shiftingInfo
-        val deviceId = deviceId
-
-        val compositionResult =
-            if (deviceId != null && connectionInfo?.isConnected == true && shiftingInfo != null) {
-                glance.compose(context, DpSize.Unspecified) {
-                    TextView(
-                        shiftingInfo.shiftingMode.mode,
-                        config.alignment,
-                        config.textSize,
-                        actionSendBroadcast(ChangeShiftModeReceiver.getIntent(context, deviceId))
-                    )
-                }
-            } else if (connectionInfo?.isClosed == true) {
-                glance.compose(context, DpSize.Unspecified) {
-                    NotAvailable(dataAlignment = config.alignment)
-                }
-            } else {
-                glance.compose(context, DpSize.Unspecified) {
-                    Waiting(dataAlignment = config.alignment)
-                }
-            }
-
-        emitter.updateView(compositionResult.remoteViews)
-    }
-
 }

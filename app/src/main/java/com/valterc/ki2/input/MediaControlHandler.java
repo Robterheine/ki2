@@ -35,14 +35,20 @@ public class MediaControlHandler {
         }
     }
 
-    public void setSystemConnected(boolean connected) {
+    public synchronized void setSystemConnected(boolean connected) {
         this.systemConnected = connected;
-        syncBluetoothHidState();
+        syncBluetoothHidStateLocked();
     }
 
-    public void setBluetoothRemoteEnabled(boolean enabled) {
+    public synchronized void setBluetoothRemoteEnabled(boolean enabled) {
         this.bluetoothRemoteEnabled = enabled;
-        syncBluetoothHidState();
+        syncBluetoothHidStateLocked();
+    }
+
+    public synchronized void setTargetBluetoothDeviceAddress(@Nullable String address) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hidController != null) {
+            hidController.setTargetDeviceAddress(address);
+        }
     }
 
     public void playPause() {
@@ -80,16 +86,20 @@ public class MediaControlHandler {
         adjustLocalMusicVolume(AudioManager.ADJUST_LOWER);
     }
 
-    public void dispose() {
+    public synchronized void dispose() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hidController != null) {
             hidController.dispose();
         }
-        releaseHostBluetoothIfNeeded();
+        releaseHostBluetoothIfNeededLocked();
         systemConnected = false;
     }
 
+    private synchronized boolean isBluetoothRemoteEnabled() {
+        return bluetoothRemoteEnabled;
+    }
+
     private boolean sendViaBluetoothHid(byte keyMask) {
-        if (!bluetoothRemoteEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.P || hidController == null) {
+        if (!isBluetoothRemoteEnabled() || Build.VERSION.SDK_INT < Build.VERSION_CODES.P || hidController == null) {
             return false;
         }
         return hidController.sendConsumerKey(keyMask);
@@ -117,18 +127,19 @@ public class MediaControlHandler {
         }
 
         try {
-            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0);
         } catch (Exception e) {
             Timber.w(e, "Unable to adjust local music volume");
         }
     }
 
-    private void syncBluetoothHidState() {
+    private void syncBluetoothHidStateLocked() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || hidController == null) {
             return;
         }
 
-        if (systemConnected && bluetoothRemoteEnabled) {
+        if (systemConnected && bluetoothRemoteEnabled
+                && BluetoothHidMediaController.hasBluetoothConnectPermission(extensionContext.getContext())) {
             if (!bluetoothRequested) {
                 extensionContext.getKarooSystem().dispatch(new RequestBluetooth(BLUETOOTH_RESOURCE_ID));
                 bluetoothRequested = true;
@@ -136,11 +147,11 @@ public class MediaControlHandler {
             hidController.start();
         } else {
             hidController.stop();
-            releaseHostBluetoothIfNeeded();
+            releaseHostBluetoothIfNeededLocked();
         }
     }
 
-    private void releaseHostBluetoothIfNeeded() {
+    private void releaseHostBluetoothIfNeededLocked() {
         if (bluetoothRequested && systemConnected) {
             extensionContext.getKarooSystem().dispatch(new ReleaseBluetooth(BLUETOOTH_RESOURCE_ID));
         }

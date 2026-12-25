@@ -1,5 +1,6 @@
 package com.valterc.ki2.karoo.overlay.view.compact;
 
+import android.content.Context;
 import android.view.View;
 
 import androidx.annotation.NonNull;
@@ -12,11 +13,10 @@ import com.valterc.ki2.data.preferences.PreferencesView;
 import com.valterc.ki2.data.preferences.device.DevicePreferencesView;
 import com.valterc.ki2.data.shifting.ShiftingInfo;
 import com.valterc.ki2.data.switches.WirelessSwitchesInfo;
-import com.valterc.ki2.karoo.Ki2ExtensionContext;
 
 public class CompactDarkGearIndexOverlayView extends CompactDarkOverlayView {
 
-    public CompactDarkGearIndexOverlayView(Ki2ExtensionContext context, PreferencesView preferences, View view) {
+    public CompactDarkGearIndexOverlayView(Context context, PreferencesView preferences, View view) {
         super(context, preferences, view);
 
         getViewHolder().getLinearLayoutGearingRatio().setVisibility(View.GONE);

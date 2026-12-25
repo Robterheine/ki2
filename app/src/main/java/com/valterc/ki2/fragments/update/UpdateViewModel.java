@@ -6,16 +6,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.content.pm.PackageInstaller;
-import android.os.Bundle;
-import android.os.Environment;
+import android.os.Build;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 
 import com.valterc.ki2.BuildConfig;
 import com.valterc.ki2.R;
+import com.valterc.ki2.activities.update.UpdateStatusActivity;
 import com.valterc.ki2.data.update.DownloadedPackageInfo;
 import com.valterc.ki2.data.update.OngoingUpdateStateInfo;
 import com.valterc.ki2.data.update.ReleaseInfo;
@@ -23,13 +24,11 @@ import com.valterc.ki2.data.update.UpdateStateStore;
 import com.valterc.ki2.update.DownloadPackageTask;
 import com.valterc.ki2.update.GetLatestReleaseInfoTask;
 
-import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,8 +37,8 @@ import timber.log.Timber;
 
 public class UpdateViewModel extends ViewModel {
 
-    private static final String ACTION_UPDATE_STATUS = BuildConfig.APPLICATION_ID + ".action.update.UPDATE_STATUS";
     private static final int TIME_MS_WAIT_BEFORE_UPDATE = 4000;
+    private static final String INSTALL_SESSION_ENTRY_NAME = "ki2-update.apk";
 
     private final MutableLiveData<ReleaseInfo> releaseInfo;
     private final MutableLiveData<UpdateStatus> updateStatus;
@@ -49,7 +48,20 @@ public class UpdateViewModel extends ViewModel {
 
     private final ExecutorService executor;
 
-    private boolean cancelUpdate;
+    private volatile boolean cancelUpdate;
+
+    private final UpdateStatusActivity.Listener installStatusListener = new UpdateStatusActivity.Listener() {
+        @Override
+        public void onPendingUserAction(int sessionId) {
+            updateStatus.postValue(UpdateStatus.UPDATING_USER_ACTION);
+        }
+
+        @Override
+        public void onError(int sessionId, @Nullable String message) {
+            errorMessage.postValue(message);
+            updateStatus.postValue(UpdateStatus.ERROR);
+        }
+    };
 
     public UpdateViewModel() {
         releaseInfo = new MutableLiveData<>();
@@ -116,12 +128,17 @@ public class UpdateViewModel extends ViewModel {
         updateStatus.postValue(UpdateStatus.UPDATING);
         cancelUpdate = false;
 
-        ReleaseInfo releaseInfo = this.releaseInfo.getValue();
+        Context appContext = context.getApplicationContext();
+        ReleaseInfo currentReleaseInfo = this.releaseInfo.getValue();
         executor.submit(() -> {
             try {
                 Thread.sleep(TIME_MS_WAIT_BEFORE_UPDATE);
-                DownloadedPackageInfo downloadedPackageInfo = new DownloadPackageTask(context, releaseInfo, updateProgress::postValue).call();
-                install(context, downloadedPackageInfo);
+                if (cancelUpdate) {
+                    updateStatus.postValue(UpdateStatus.START);
+                    return;
+                }
+                DownloadedPackageInfo downloadedPackageInfo = new DownloadPackageTask(appContext, currentReleaseInfo, updateProgress::postValue).call();
+                install(appContext, downloadedPackageInfo);
             } catch (Exception e) {
                 errorMessage.postValue(e.getMessage());
                 updateStatus.postValue(UpdateStatus.ERROR);
@@ -129,7 +146,7 @@ public class UpdateViewModel extends ViewModel {
         });
     }
 
-    public void cancelUpdate(){
+    public void cancelUpdate() {
         cancelUpdate = true;
     }
 
@@ -140,7 +157,7 @@ public class UpdateViewModel extends ViewModel {
         UpdateStateStore.updateFailed(context);
     }
 
-    private void install(Activity context, DownloadedPackageInfo downloadedPackageInfo) throws IOException {
+    private void install(@NonNull Context context, @NonNull DownloadedPackageInfo downloadedPackageInfo) throws IOException {
         PackageInstaller packageInstaller = context.getPackageManager().getPackageInstaller();
 
         PackageInstaller.SessionParams sessionParams = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -150,31 +167,29 @@ public class UpdateViewModel extends ViewModel {
         PackageInstaller.Session session = packageInstaller.openSession(sessionId);
 
         try {
-            OutputStream outputStream = session.openWrite(downloadedPackageInfo.getReleaseInfo().getPackageName(), 0, -1);
-            InputStream inputStream = new FileInputStream(downloadedPackageInfo.getPackagePath());
-            byte[] buffer = new byte[1024];
-
-            while (true) {
-                int read = inputStream.read(buffer);
-                if (read == -1) {
-                    break;
+            try (OutputStream outputStream = session.openWrite(INSTALL_SESSION_ENTRY_NAME, 0, -1);
+                 InputStream inputStream = new FileInputStream(downloadedPackageInfo.getPackagePath())) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = inputStream.read(buffer)) != -1) {
+                    outputStream.write(buffer, 0, read);
                 }
-
-                outputStream.write(buffer, 0, read);
+                session.fsync(outputStream);
             }
-
-            session.fsync(outputStream);
-            outputStream.close();
 
             Files.deleteIfExists(Paths.get(downloadedPackageInfo.getPackagePath()));
 
-            Intent intent = new Intent(context, context.getClass());
-            intent.setAction(ACTION_UPDATE_STATUS);
+            Intent intent = new Intent(context, UpdateStatusActivity.class);
+            intent.setAction(UpdateStatusActivity.ACTION_UPDATE_STATUS);
             intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int pendingIntentFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                pendingIntentFlags |= PendingIntent.FLAG_MUTABLE;
+            }
             PendingIntent pendingIntent = PendingIntent.getActivity(context,
-                    0,
+                    sessionId,
                     intent,
-                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
+                    pendingIntentFlags);
             IntentSender statusReceiver = pendingIntent.getIntentSender();
 
             if (cancelUpdate) {
@@ -184,53 +199,29 @@ public class UpdateViewModel extends ViewModel {
                 return;
             }
 
+            UpdateStatusActivity.registerActiveSession(sessionId, installStatusListener);
             UpdateStateStore.willUpdate(context, BuildConfig.VERSION_NAME, downloadedPackageInfo.getReleaseInfo().getName());
             session.commit(statusReceiver);
         } catch (Exception e) {
             Timber.e(e, "Unable to install update");
 
+            UpdateStatusActivity.clearActiveSession(sessionId);
             errorMessage.postValue(e.getMessage());
             updateStatus.postValue(UpdateStatus.ERROR);
             UpdateStateStore.updateFailed(context);
 
-            if (session != null) {
-                session.abandon();
-            }
+            session.abandon();
+        } finally {
+            session.close();
         }
     }
 
-    public boolean isUpdateIntent(Intent intent) {
-        return ACTION_UPDATE_STATUS.equals(intent.getAction());
-    }
-
-    public void onUpdateIntent(Context context, Intent intent) {
-        if (!isUpdateIntent(intent)) {
-            return;
-        }
-
-        Bundle extras = intent.getExtras();
-        int status = extras.getInt(PackageInstaller.EXTRA_STATUS);
-        String message = extras.getString(PackageInstaller.EXTRA_STATUS_MESSAGE);
-        switch (status) {
-            case PackageInstaller.STATUS_PENDING_USER_ACTION:
-                Timber.w("Update pending user action");
-                updateStatus.postValue(UpdateStatus.UPDATING_USER_ACTION);
-                Intent confirmIntent = (Intent) extras.get(Intent.EXTRA_INTENT);
-                context.startActivity(confirmIntent);
-                break;
-
-            case PackageInstaller.STATUS_SUCCESS:
-                // Should never execute
-                Timber.d("Install successful");
-                break;
-
-            default:
-                Timber.e("Install error: %d, %s", status, message);
-                errorMessage.postValue(message);
-                updateStatus.postValue(UpdateStatus.ERROR);
-                UpdateStateStore.updateFailed(context);
-                break;
-        }
+    @Override
+    protected void onCleared() {
+        super.onCleared();
+        cancelUpdate = true;
+        UpdateStatusActivity.clearListener(installStatusListener);
+        executor.shutdownNow();
     }
 
 }

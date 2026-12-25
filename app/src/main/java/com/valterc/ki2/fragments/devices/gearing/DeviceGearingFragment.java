@@ -66,11 +66,13 @@ public class DeviceGearingFragment extends Fragment {
     }
 
     @Override
-    public void onResume() {
-        super.onResume();
-        serviceBound = requireContext().bindService(Ki2Service.getIntent(), viewModel.getServiceConnection(), Context.BIND_AUTO_CREATE);
+    public void onStart() {
+        super.onStart();
         if (!serviceBound) {
-            Toast.makeText(getContext(), R.string.text_unable_to_communicate_with_service, Toast.LENGTH_LONG).show();
+            serviceBound = requireContext().bindService(Ki2Service.getIntent(), viewModel.getServiceConnection(), Context.BIND_AUTO_CREATE);
+            if (!serviceBound) {
+                Toast.makeText(getContext(), R.string.text_unable_to_communicate_with_service, Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -78,8 +80,13 @@ public class DeviceGearingFragment extends Fragment {
     public void onStop() {
         super.onStop();
         if (serviceBound) {
+            serviceBound = false;
             viewModel.stopDataFlow();
-            requireContext().unbindService(viewModel.getServiceConnection());
+            try {
+                requireContext().unbindService(viewModel.getServiceConnection());
+            } catch (IllegalArgumentException ignored) {
+                // Already unbound
+            }
         }
     }
 

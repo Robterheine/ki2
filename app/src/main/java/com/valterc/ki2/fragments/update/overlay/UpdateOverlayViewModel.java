@@ -56,4 +56,10 @@ public class UpdateOverlayViewModel extends ViewModel {
         });
     }
 
+    @Override
+    protected void onCleared() {
+        super.onCleared();
+        executor.shutdownNow();
+    }
+
 }

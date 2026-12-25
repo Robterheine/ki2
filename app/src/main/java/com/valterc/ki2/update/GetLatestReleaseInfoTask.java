@@ -108,10 +108,15 @@ public class GetLatestReleaseInfoTask implements Callable<ReleaseInfo> {
         throw new IOException("No valid release available");
     }
 
+    private static final int CONNECT_TIMEOUT_MS = 15_000;
+    private static final int READ_TIMEOUT_MS = 30_000;
+
     @NonNull
     private static JsonElement getJson(String urlValue) throws IOException {
         URL url = new URL(urlValue);
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        connection.setReadTimeout(READ_TIMEOUT_MS);
 
         try {
             if (connection.getResponseCode() != HttpsURLConnection.HTTP_OK) {

@@ -243,6 +243,17 @@ public class PreferencesView implements Parcelable {
                 () -> context.getResources().getBoolean(R.bool.default_preference_switch_bluetooth_media_remote));
     }
 
+    @Nullable
+    public String getSwitchBluetoothMediaRemoteDevice(Context context) {
+        String value = getString(
+                context.getString(R.string.preference_switch_bluetooth_media_remote_device),
+                context.getString(R.string.default_preference_switch_bluetooth_media_remote_device));
+        if (value == null || value.isEmpty() || "auto".equalsIgnoreCase(value)) {
+            return null;
+        }
+        return value;
+    }
+
     /**
      * Get the battery level that should be considered as low battery.
      *

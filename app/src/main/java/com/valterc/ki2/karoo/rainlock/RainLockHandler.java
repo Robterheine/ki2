@@ -1,19 +1,14 @@
 package com.valterc.ki2.karoo.rainlock;
 
 import android.annotation.SuppressLint;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.Service;
-import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -23,11 +18,10 @@ import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.app.NotificationCompat;
-import androidx.core.content.ContextCompat;
 
 import com.valterc.ki2.R;
 import com.valterc.ki2.karoo.Ki2ExtensionContext;
+import com.valterc.ki2.karoo.Ki2ExtensionService;
 
 import io.hammerhead.karooext.models.InRideAlert;
 import io.hammerhead.karooext.models.SystemNotification;
@@ -37,13 +31,13 @@ public class RainLockHandler {
 
     private static final String NOTIFICATION_ID_PERMISSION = "ki2-rain-lock-permission";
     private static final String ALERT_ID_RAIN_LOCK = "ki2-rain-lock";
-    private static final int NOTIFICATION_ID_FOREGROUND = 0x103;
 
     private static final float BADGE_ALPHA_ACTIVE = 1.0f;
-    private static final float BADGE_ALPHA_IDLE = 0.35f;
+    private static final float BADGE_ALPHA_IDLE = 0.60f;
     private static final long BADGE_DIM_DELAY_MS = 2500L;
     private static final long SLIDER_AUTO_HIDE_DELAY_MS = 3500L;
     private static final float UNLOCK_PROGRESS_THRESHOLD = 0.85f;
+    private static final float TOUCH_SLOP_DP = 24f;
 
     private final Ki2ExtensionContext extensionContext;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -58,11 +52,10 @@ public class RainLockHandler {
     private View sliderThumbView;
 
     @Nullable
-    private Service hostService;
+    private Ki2ExtensionService hostService;
     private boolean locked;
-    private boolean receiverRegistered;
-    private boolean draggingThumb;
-    private float dragStartRawX;
+    private int activeSliderPointerId = MotionEvent.INVALID_POINTER_ID;
+    private float dragStartX;
 
     private final Runnable dimBadgeRunnable = () -> {
         if (badgeView != null && locked) {
@@ -72,41 +65,23 @@ public class RainLockHandler {
 
     private final Runnable hideSliderRunnable = this::hideSlider;
 
-    private final BroadcastReceiver rideStopReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            disable(false);
-        }
-    };
-
     public RainLockHandler(@NonNull Ki2ExtensionContext extensionContext) {
         this.extensionContext = extensionContext;
     }
 
-    public void attachService(@NonNull Service service) {
+    public void attachService(@NonNull Ki2ExtensionService service) {
         this.hostService = service;
-        if (!receiverRegistered) {
-            ContextCompat.registerReceiver(
-                    service,
-                    rideStopReceiver,
-                    new IntentFilter("io.hammerhead.hx.intent.action.RIDE_STOP"),
-                    ContextCompat.RECEIVER_EXPORTED
-            );
-            receiverRegistered = true;
-        }
     }
 
     public void dispose() {
-        disable(false);
-        Service service = hostService;
-        hostService = null;
-        if (receiverRegistered && service != null) {
-            try {
-                service.unregisterReceiver(rideStopReceiver);
-            } catch (Exception e) {
-                Timber.w(e, "Unable to unregister Rain Lock ride stop receiver");
-            }
-            receiverRegistered = false;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            disableInternal(false);
+            hostService = null;
+        } else {
+            mainHandler.post(() -> {
+                disableInternal(false);
+                hostService = null;
+            });
         }
     }
 
@@ -145,7 +120,10 @@ public class RainLockHandler {
             return;
         }
 
-        promoteForegroundService();
+        Ki2ExtensionService service = hostService;
+        if (service != null) {
+            service.setRainLockForegroundActive(true);
+        }
         locked = true;
         pulseBadge();
 
@@ -162,13 +140,17 @@ public class RainLockHandler {
     private void disableInternal(boolean notifyUser) {
         mainHandler.removeCallbacks(dimBadgeRunnable);
         mainHandler.removeCallbacks(hideSliderRunnable);
-        draggingThumb = false;
+        activeSliderPointerId = MotionEvent.INVALID_POINTER_ID;
 
         boolean wasLocked = locked;
         locked = false;
 
         detachOverlayView();
-        cancelForegroundNotification();
+
+        Ki2ExtensionService service = hostService;
+        if (service != null) {
+            service.setRainLockForegroundActive(false);
+        }
 
         if (wasLocked && notifyUser) {
             extensionContext.getAudioManager().playDoubleBeep(false);
@@ -187,19 +169,14 @@ public class RainLockHandler {
         FrameLayout sliderTrack = root.findViewById(R.id.framelayout_rain_lock_slider_track);
         View sliderThumb = root.findViewById(R.id.framelayout_rain_lock_slider_thumb);
 
-        root.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                pulseBadge();
-            }
-            return true;
-        });
-
-        badge.setOnClickListener(v -> {
-            pulseBadge();
-            showSlider();
-        });
-
-        sliderTrack.setOnTouchListener((v, event) -> handleSliderTouch(sliderTrack, sliderThumb, event));
+        // Route all pointers through the root view so a raindrop holding pointer 0 cannot starve
+        // multi-touch taps on the unlock pill or drags on the unlock slider.
+        float touchSlopPx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                TOUCH_SLOP_DP,
+                context.getResources().getDisplayMetrics()
+        );
+        root.setOnTouchListener((v, event) -> handleRootTouch(badge, sliderTrack, sliderThumb, event, touchSlopPx));
 
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -247,44 +224,115 @@ public class RainLockHandler {
         }
     }
 
-    private boolean handleSliderTouch(@NonNull FrameLayout track, @NonNull View thumb, @NonNull MotionEvent event) {
-        int maxSlide = track.getWidth() - track.getPaddingLeft() - track.getPaddingRight() - thumb.getWidth();
-        if (maxSlide <= 0) {
-            return true;
-        }
+    private boolean handleRootTouch(
+            @NonNull View badge,
+            @NonNull FrameLayout sliderTrack,
+            @NonNull View sliderThumb,
+            @NonNull MotionEvent event,
+            float touchSlopPx) {
+        int action = event.getActionMasked();
 
-        switch (event.getActionMasked()) {
+        switch (action) {
             case MotionEvent.ACTION_DOWN:
-                if (event.getX() <= thumb.getRight() + 24f) {
-                    draggingThumb = true;
-                    dragStartRawX = event.getRawX();
-                    mainHandler.removeCallbacks(hideSliderRunnable);
-                }
-                return true;
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                int actionIndex = event.getActionIndex();
+                float x = event.getX(actionIndex);
+                float y = event.getY(actionIndex);
+                int pointerId = event.getPointerId(actionIndex);
 
-            case MotionEvent.ACTION_MOVE:
-                if (!draggingThumb) {
+                if (sliderTrack.getVisibility() == View.VISIBLE
+                        && activeSliderPointerId == MotionEvent.INVALID_POINTER_ID
+                        && isPointOnSliderThumb(sliderTrack, sliderThumb, x, y, touchSlopPx)) {
+                    activeSliderPointerId = pointerId;
+                    dragStartX = x;
+                    mainHandler.removeCallbacks(hideSliderRunnable);
+                    pulseBadge();
                     return true;
                 }
-                float deltaX = Math.max(0f, Math.min(maxSlide, event.getRawX() - dragStartRawX));
-                thumb.setTranslationX(deltaX);
+
+                if (isPointInView(badge, x, y, touchSlopPx * 0.5f)) {
+                    pulseBadge();
+                    showSlider();
+                    return true;
+                }
+
+                pulseBadge();
+                return true;
+            }
+
+            case MotionEvent.ACTION_MOVE: {
+                if (activeSliderPointerId == MotionEvent.INVALID_POINTER_ID) {
+                    return true;
+                }
+                int pointerIndex = event.findPointerIndex(activeSliderPointerId);
+                if (pointerIndex < 0) {
+                    return true;
+                }
+                int maxSlide = sliderTrack.getWidth()
+                        - sliderTrack.getPaddingLeft()
+                        - sliderTrack.getPaddingRight()
+                        - sliderThumb.getWidth();
+                if (maxSlide <= 0) {
+                    return true;
+                }
+
+                float deltaX = Math.max(0f, Math.min(maxSlide, event.getX(pointerIndex) - dragStartX));
+                sliderThumb.setTranslationX(deltaX);
                 if (deltaX >= maxSlide * UNLOCK_PROGRESS_THRESHOLD) {
-                    draggingThumb = false;
-                    thumb.setTranslationX(0f);
+                    activeSliderPointerId = MotionEvent.INVALID_POINTER_ID;
+                    sliderThumb.setTranslationX(0f);
                     disable(true);
                 }
                 return true;
+            }
+
+            case MotionEvent.ACTION_POINTER_UP: {
+                int actionIndex = event.getActionIndex();
+                if (event.getPointerId(actionIndex) == activeSliderPointerId) {
+                    activeSliderPointerId = MotionEvent.INVALID_POINTER_ID;
+                    sliderThumb.setTranslationX(0f);
+                    scheduleHideSlider();
+                }
+                return true;
+            }
 
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                draggingThumb = false;
-                thumb.setTranslationX(0f);
-                scheduleHideSlider();
+                if (activeSliderPointerId != MotionEvent.INVALID_POINTER_ID) {
+                    activeSliderPointerId = MotionEvent.INVALID_POINTER_ID;
+                    sliderThumb.setTranslationX(0f);
+                    scheduleHideSlider();
+                }
                 return true;
 
             default:
                 return true;
         }
+    }
+
+    private static boolean isPointInView(@NonNull View child, float rootX, float rootY, float slopPx) {
+        if (child.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        Rect rect = new Rect();
+        child.getHitRect(rect);
+        return rootX >= rect.left - slopPx
+                && rootX <= rect.right + slopPx
+                && rootY >= rect.top - slopPx
+                && rootY <= rect.bottom + slopPx;
+    }
+
+    private static boolean isPointOnSliderThumb(
+            @NonNull FrameLayout sliderTrack,
+            @NonNull View sliderThumb,
+            float rootX,
+            float rootY,
+            float slopPx) {
+        if (!isPointInView(sliderTrack, rootX, rootY, slopPx)) {
+            return false;
+        }
+        float localX = rootX - sliderTrack.getLeft();
+        return localX <= sliderThumb.getRight() + slopPx;
     }
 
     private void pulseBadge() {
@@ -309,7 +357,7 @@ public class RainLockHandler {
     }
 
     private void hideSlider() {
-        draggingThumb = false;
+        activeSliderPointerId = MotionEvent.INVALID_POINTER_ID;
         if (sliderThumbView != null) {
             sliderThumbView.setTranslationX(0f);
         }
@@ -346,49 +394,5 @@ public class RainLockHandler {
                 )
         );
         dispatchRainLockAlert(R.string.text_rain_lock_permission_needed);
-    }
-
-    private void promoteForegroundService() {
-        Service service = hostService;
-        if (service == null) {
-            return;
-        }
-        NotificationManager notificationManager = service.getSystemService(NotificationManager.class);
-        if (notificationManager == null) {
-            return;
-        }
-
-        NotificationChannel channel = new NotificationChannel(
-                "foreground-service",
-                service.getString(R.string.text_notification_channel_foreground),
-                NotificationManager.IMPORTANCE_MIN
-        );
-        notificationManager.createNotificationChannel(channel);
-
-        Notification notification = new NotificationCompat.Builder(service, channel.getId())
-                .setOngoing(true)
-                .setContentTitle(service.getString(R.string.app_name))
-                .setContentText(service.getString(R.string.text_rain_lock_enabled))
-                .setSmallIcon(R.drawable.ic_icon)
-                .setPriority(NotificationCompat.PRIORITY_MIN)
-                .setCategory(Notification.CATEGORY_SERVICE)
-                .build();
-
-        try {
-            service.startForeground(NOTIFICATION_ID_FOREGROUND, notification);
-        } catch (Exception e) {
-            Timber.w(e, "Unable to promote foreground service for Rain Lock");
-        }
-    }
-
-    private void cancelForegroundNotification() {
-        Service service = hostService;
-        if (service == null) {
-            return;
-        }
-        NotificationManager notificationManager = service.getSystemService(NotificationManager.class);
-        if (notificationManager != null) {
-            notificationManager.cancel(NOTIFICATION_ID_FOREGROUND);
-        }
     }
 }

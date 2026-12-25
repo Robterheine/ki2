@@ -8,7 +8,6 @@ import com.valterc.ki2.data.device.BatteryInfo;
 import com.valterc.ki2.data.preferences.device.DevicePreferencesView;
 import com.valterc.ki2.data.shifting.ShiftingInfo;
 import com.valterc.ki2.data.switches.WirelessSwitchesInfo;
-import com.valterc.ki2.karoo.Ki2ExtensionContext;
 import com.valterc.ki2.karoo.overlay.OverlayPreferences;
 
 import java.util.function.Consumer;
@@ -59,10 +58,9 @@ public interface IOverlayView {
     /**
      * Apply all preferences in the overlay.
      *
-     * @param extensionContext Ki2 extension context.
-     * @param preferences      Overlay preferences.
+     * @param preferences Overlay preferences.
      */
-    default void applyPreferences(@NonNull Ki2ExtensionContext extensionContext, @NonNull OverlayPreferences preferences) {
+    default void applyPreferences(@NonNull OverlayPreferences preferences) {
         setAlpha(preferences.getOpacity());
     }
 

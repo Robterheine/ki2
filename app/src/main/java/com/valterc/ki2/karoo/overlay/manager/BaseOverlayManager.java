@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.PixelFormat;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -165,6 +166,7 @@ public abstract class BaseOverlayManager {
 
     public void dispose() {
         disposed = true;
+        handler.removeCallbacksAndMessages(null);
         removeView();
     }
 
@@ -184,11 +186,22 @@ public abstract class BaseOverlayManager {
 
     @SuppressLint("InflateParams")
     private void ensureView() {
-        if (view != null) {
+        if (view != null || disposed) {
             return;
         }
 
-        parentViewGroup = (FrameLayout) layoutInflater.inflate(R.layout.window, null);
+        if (!Settings.canDrawOverlays(extensionContext.getContext())) {
+            Timber.w("Skipping overlay view creation without overlay permission");
+            return;
+        }
+
+        OverlayViewBuilderEntry viewBuilder = OverlayViewBuilderRegistry.getBuilder(getOverlayTheme());
+        if (viewBuilder == null) {
+            Timber.w("Unknown overlay theme: %s", getOverlayTheme());
+            return;
+        }
+
+        FrameLayout container = (FrameLayout) layoutInflater.inflate(R.layout.window, null);
 
         var layoutParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -205,31 +218,33 @@ public abstract class BaseOverlayManager {
         layoutParams.gravity = Gravity.TOP;
         layoutParams.y = 0;
 
-        windowManager.addView(parentViewGroup, layoutParams);
-
-        OverlayViewBuilderEntry viewBuilder = OverlayViewBuilderRegistry.getBuilder(getOverlayTheme());
-
-        if (viewBuilder != null) {
-            parentLayout = (RelativeLayout) layoutInflater.inflate(R.layout.view_karoo_overlay_parent, parentViewGroup, false);
-            parentViewGroup.addView(parentLayout);
-
-            View viewOverlay = layoutInflater.inflate(viewBuilder.getLayoutId(), parentLayout, false);
-            parentLayout.addView(viewOverlay);
-
-            view = viewBuilder.createOverlayView(extensionContext, preferences, viewOverlay);
-            view.applyPreferences(extensionContext, getOverlayPreferences());
-            view.setupInRide();
-            positionManager = new PositionManager(getOverlayPositionX(), getOverlayPositionY(), windowManager, viewOverlay, parentViewGroup);
-            positionManager.updatePosition();
-
-            view.setVisibilityListener(v -> {
-                if (visibilityListener != null) {
-                    visibilityListener.accept(v);
-                }
-            });
-
-            view.hide();
+        try {
+            windowManager.addView(container, layoutParams);
+        } catch (Exception e) {
+            Timber.e(e, "Unable to attach overlay window");
+            return;
         }
+
+        parentViewGroup = container;
+        parentLayout = (RelativeLayout) layoutInflater.inflate(R.layout.view_karoo_overlay_parent, parentViewGroup, false);
+        parentViewGroup.addView(parentLayout);
+
+        View viewOverlay = layoutInflater.inflate(viewBuilder.getLayoutId(), parentLayout, false);
+        parentLayout.addView(viewOverlay);
+
+        view = viewBuilder.createOverlayView(extensionContext.getContext(), preferences, viewOverlay);
+        view.applyPreferences(getOverlayPreferences());
+        view.setupInRide();
+        positionManager = new PositionManager(getOverlayPositionX(), getOverlayPositionY(), windowManager, viewOverlay, parentViewGroup);
+        positionManager.updatePosition();
+
+        view.setVisibilityListener(v -> {
+            if (visibilityListener != null) {
+                visibilityListener.accept(v);
+            }
+        });
+
+        view.hide();
     }
 
     private static void disableMoveAnimation(WindowManager.LayoutParams layoutParams) {
@@ -248,7 +263,11 @@ public abstract class BaseOverlayManager {
 
     private void removeView() {
         if (parentViewGroup != null) {
-            windowManager.removeView(parentViewGroup);
+            try {
+                windowManager.removeView(parentViewGroup);
+            } catch (Exception e) {
+                Timber.w(e, "Unable to remove overlay window");
+            }
         }
 
         if (parentLayout != null && parentViewGroup != null) {
@@ -271,7 +290,7 @@ public abstract class BaseOverlayManager {
 
         ensureView();
 
-        if (connectionInfo == null || devicePreferences == null ||
+        if (view == null || connectionInfo == null || devicePreferences == null ||
                 (!force && !overlayTriggers.queryAndClearShouldShowOverlay())) {
             return;
         }
@@ -307,13 +326,22 @@ public abstract class BaseOverlayManager {
     }
 
     protected void refreshOverlay() {
-        if (!overlayEnabled || parentViewGroup == null) {
+        if (disposed || !overlayEnabled || parentViewGroup == null) {
             return;
         }
 
         handler.post(() -> {
-            parentViewGroup.setVisibility(View.INVISIBLE);
-            handler.post(() -> parentViewGroup.setVisibility(View.VISIBLE));
+            FrameLayout container = parentViewGroup;
+            if (disposed || container == null) {
+                return;
+            }
+            container.setVisibility(View.INVISIBLE);
+            handler.post(() -> {
+                FrameLayout currentContainer = parentViewGroup;
+                if (!disposed && currentContainer != null) {
+                    currentContainer.setVisibility(View.VISIBLE);
+                }
+            });
         });
     }
 }

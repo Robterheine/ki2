@@ -1,18 +1,12 @@
 package com.valterc.ki2.karoo.overlay
 
 import android.annotation.SuppressLint
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.Service.NOTIFICATION_SERVICE
-import android.app.Service.RECEIVER_EXPORTED
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.provider.Settings
-import androidx.core.app.NotificationCompat
-import com.valterc.ki2.R
+import androidx.core.content.ContextCompat
 import com.valterc.ki2.data.preferences.PreferencesView
 import com.valterc.ki2.karoo.Ki2ExtensionContext
 import com.valterc.ki2.karoo.Ki2ExtensionService
@@ -30,7 +24,6 @@ class OverlayWindowHandler(
     extensionContext: Ki2ExtensionContext
 ) : RideHandler(extensionContext) {
     companion object {
-        private const val NOTIFICATION_ID_OVERLAY = 0x101
         private const val NOTIFICATION_ID_PERMISSION = "102"
     }
 
@@ -40,6 +33,7 @@ class OverlayWindowHandler(
     private var overlayAllowedInRideProfile = true
     private var preferences: PreferencesView? = null
     private var rideProfileName: String? = null
+    private var disposed = false
 
     private val preferencesListener = Consumer<PreferencesView> { preferences: PreferencesView ->
         this.preferences = preferences
@@ -60,14 +54,6 @@ class OverlayWindowHandler(
         }
     }
 
-    private val receiverRideAppClosed: BroadcastReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            Timber.d("Received Ride Stop")
-            inRideApp = false
-            close()
-        }
-    }
-
     private val receiverScreenOn: BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             Timber.d("Received Screen On")
@@ -78,9 +64,15 @@ class OverlayWindowHandler(
     init {
         extensionContext.serviceClient.registerPreferencesWeakListener(preferencesListener)
         extensionContext.karooSystem.addConsumer { rideState: RideState ->
-            if (rideState is RideState.Recording) {
-                inRideApp = true
-                open()
+            when (rideState) {
+                is RideState.Recording, is RideState.Paused -> {
+                    inRideApp = true
+                    open()
+                }
+                is RideState.Idle -> {
+                    inRideApp = false
+                    close()
+                }
             }
         }
 
@@ -95,27 +87,23 @@ class OverlayWindowHandler(
             }
         }
 
-        service.registerReceiver(
+        ContextCompat.registerReceiver(
+            service,
             receiverRideAppOpened,
             IntentFilter("io.hammerhead.intent.action.RIDE_APP_OPENED"),
-            RECEIVER_EXPORTED
+            ContextCompat.RECEIVER_EXPORTED
         )
 
-        service.registerReceiver(
-            receiverRideAppClosed,
-            IntentFilter("io.hammerhead.hx.intent.action.RIDE_STOP"),
-            RECEIVER_EXPORTED
-        )
-
-        service.registerReceiver(
+        ContextCompat.registerReceiver(
+            service,
             receiverScreenOn,
             IntentFilter(Intent.ACTION_SCREEN_ON),
-            RECEIVER_EXPORTED
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
     }
 
-    private fun open(){
-        if (overlayManager != null) {
+    private fun open() {
+        if (disposed || overlayManager != null) {
             return
         }
 
@@ -134,36 +122,29 @@ class OverlayWindowHandler(
             return
         }
 
-        val notificationChannel = NotificationChannel(
-            "foreground-service",
-            service.getString(R.string.text_notification_channel_foreground),
-            NotificationManager.IMPORTANCE_MIN
-        )
-        val notificationManager =
-            checkNotNull(service.getSystemService(NOTIFICATION_SERVICE) as NotificationManager?)
-        notificationManager.createNotificationChannel(notificationChannel)
-
-        val notificationBuilder: NotificationCompat.Builder =
-            NotificationCompat.Builder(service, notificationChannel.id)
-        val notification: Notification = notificationBuilder.setOngoing(true)
-            .setContentTitle(service.getString(R.string.app_name))
-            .setContentText(service.getString(R.string.text_overlay_active))
-            .setSmallIcon(R.drawable.ic_icon)
-            .setPriority(NotificationManager.IMPORTANCE_MIN)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .build()
-
-        service.startForeground(NOTIFICATION_ID_OVERLAY, notification)
-
+        service.setOverlayForegroundActive(true)
         overlayManager = OverlayManager(extensionContext)
     }
 
     private fun close() {
         overlayManager?.dispose()
         overlayManager = null
+        service.setOverlayForegroundActive(false)
+    }
 
-        val notificationManager =
-            checkNotNull(service.getSystemService(NOTIFICATION_SERVICE) as NotificationManager?)
-        notificationManager.cancel(NOTIFICATION_ID_OVERLAY)
+    override fun dispose() {
+        disposed = true
+        extensionContext.serviceClient.unregisterPreferencesWeakListener(preferencesListener)
+        try {
+            service.unregisterReceiver(receiverRideAppOpened)
+        } catch (ignored: IllegalArgumentException) {
+            // Already unregistered
+        }
+        try {
+            service.unregisterReceiver(receiverScreenOn)
+        } catch (ignored: IllegalArgumentException) {
+            // Already unregistered
+        }
+        close()
     }
 }

@@ -30,6 +30,8 @@ public class AntScanner {
     private final IAntScanListener scanListener;
     private final Handler handler;
     private final List<AntChannelWrapper> antChannelWrappers;
+    private final Runnable startScanRunnable = this::startScanInternal;
+    private final Runnable multiplexRunnable = this::rotateMultiplexedScanChannel;
     private List<ScanChannelConfiguration> activeConfigurations;
     private int multiplexIndex;
     private boolean scanEnabled;
@@ -50,14 +52,19 @@ public class AntScanner {
             return;
         }
 
-        if (scanEnabled && !antChannelWrappers.isEmpty()) {
-            return;
-        }
+        List<ScanChannelConfiguration> configsCopy = new ArrayList<>(scanChannelConfigurations);
+        handler.post(() -> {
+            if (scanEnabled && !antChannelWrappers.isEmpty()) {
+                return;
+            }
 
-        scanEnabled = true;
-        activeConfigurations = new ArrayList<>(scanChannelConfigurations);
-        multiplexIndex = 0;
-        handler.post(this::startScanInternal);
+            handler.removeCallbacks(startScanRunnable);
+            handler.removeCallbacks(multiplexRunnable);
+            scanEnabled = true;
+            activeConfigurations = configsCopy;
+            multiplexIndex = 0;
+            startScanInternal();
+        });
     }
 
     private void startScanInternal() {
@@ -77,7 +84,8 @@ public class AntScanner {
 
         if (antChannelWrappers.isEmpty()) {
             Timber.w("Unable to start any ANT scan channel, retrying...");
-            handler.postDelayed(this::startScanInternal, (int) (TIME_MS_ATTEMPT_START_SCAN * (1 + 2 * Math.random())));
+            handler.removeCallbacks(startScanRunnable);
+            handler.postDelayed(startScanRunnable, (int) (TIME_MS_ATTEMPT_START_SCAN * (1 + 2 * Math.random())));
             return;
         }
 
@@ -85,7 +93,8 @@ public class AntScanner {
 
         if (antChannelWrappers.size() < activeConfigurations.size()) {
             multiplexIndex = 0;
-            handler.postDelayed(this::rotateMultiplexedScanChannel, TIME_MS_MULTIPLEX_SLICE);
+            handler.removeCallbacks(multiplexRunnable);
+            handler.postDelayed(multiplexRunnable, TIME_MS_MULTIPLEX_SLICE);
         }
     }
 
@@ -106,7 +115,8 @@ public class AntScanner {
         }
 
         if (scanEnabled) {
-            handler.postDelayed(this::rotateMultiplexedScanChannel, TIME_MS_MULTIPLEX_SLICE);
+            handler.removeCallbacks(multiplexRunnable);
+            handler.postDelayed(multiplexRunnable, TIME_MS_MULTIPLEX_SLICE);
         }
     }
 
@@ -144,13 +154,13 @@ public class AntScanner {
     }
 
     public void stopScan() {
-        scanEnabled = false;
         handler.post(this::stopScanInternal);
     }
 
     private void stopScanInternal() {
         scanEnabled = false;
-        handler.removeCallbacksAndMessages(null);
+        handler.removeCallbacks(startScanRunnable);
+        handler.removeCallbacks(multiplexRunnable);
         boolean hadChannels = !antChannelWrappers.isEmpty();
         disposeChannels();
         if (hadChannels) {

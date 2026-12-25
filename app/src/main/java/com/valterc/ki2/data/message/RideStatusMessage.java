@@ -9,7 +9,7 @@ public class RideStatusMessage extends Message {
     public static final String KEY = "ride-status";
 
     public static RideStatusMessage parse(Message message) {
-        if (!message.getClassType().equals(RideStatusMessage.class.getName())) {
+        if (message == null || message.getBundle() == null || !RideStatusMessage.class.getName().equals(message.getClassType())) {
             return null;
         }
 

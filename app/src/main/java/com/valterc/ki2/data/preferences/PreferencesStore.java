@@ -13,13 +13,14 @@ public class PreferencesStore {
     private final SharedPreferences.OnSharedPreferenceChangeListener onSharedPreferenceChanged
             = this::onSharedPreferenceChanged;
 
+    private final SharedPreferences preferences;
     private final Consumer<PreferencesView> preferencesListener;
-    private PreferencesView preferencesView;
+    private volatile PreferencesView preferencesView;
 
     public PreferencesStore(Context context, Consumer<PreferencesView> preferencesListener) {
         this.preferencesListener = preferencesListener;
 
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
+        this.preferences = PreferenceManager.getDefaultSharedPreferences(context);
         preferencesView = new PreferencesView(preferences);
         preferences.registerOnSharedPreferenceChangeListener(onSharedPreferenceChanged);
     }
@@ -31,6 +32,10 @@ public class PreferencesStore {
 
     public PreferencesView getPreferences() {
         return preferencesView;
+    }
+
+    public void dispose() {
+        preferences.unregisterOnSharedPreferenceChangeListener(onSharedPreferenceChanged);
     }
 
 }

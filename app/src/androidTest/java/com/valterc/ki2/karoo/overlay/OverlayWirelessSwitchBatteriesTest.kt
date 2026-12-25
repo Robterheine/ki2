@@ -174,7 +174,7 @@ class OverlayWirelessSwitchBatteriesTest {
             parent.addView(view)
 
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                entry.createOverlayView(extensionContext, PreferencesView(context), view).updateView(
+                entry.createOverlayView(detachedContext, PreferencesView(context), view).updateView(
                     ConnectionInfo(ConnectionStatus.ESTABLISHED),
                     DevicePreferencesView(context, deviceId),
                     batteryInfo,

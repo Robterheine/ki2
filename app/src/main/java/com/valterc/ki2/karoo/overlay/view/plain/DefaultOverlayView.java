@@ -1,5 +1,6 @@
 package com.valterc.ki2.karoo.overlay.view.plain;
 
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -17,7 +18,6 @@ import com.valterc.ki2.data.shifting.UpcomingSynchroShiftType;
 import com.valterc.ki2.data.switches.WirelessSwitchBatteryLevel;
 import com.valterc.ki2.data.switches.WirelessSwitchInfo;
 import com.valterc.ki2.data.switches.WirelessSwitchesInfo;
-import com.valterc.ki2.karoo.Ki2ExtensionContext;
 import com.valterc.ki2.karoo.overlay.view.BaseOverlayView;
 import com.valterc.ki2.karoo.shifting.BuzzerTracking;
 import com.valterc.ki2.karoo.shifting.ShiftingGearingHelper;
@@ -35,9 +35,9 @@ public abstract class DefaultOverlayView extends BaseOverlayView<DefaultOverlayV
     private final Handler handler;
     private Runnable blinkMethod;
 
-    public DefaultOverlayView(Ki2ExtensionContext ki2Context, PreferencesView preferences, View view) {
-        super(ki2Context.getContext(), preferences, new DefaultOverlayViewHolder(view));
-        shiftingGearingHelper = new ShiftingGearingHelper(ki2Context.getContext());
+    public DefaultOverlayView(Context context, PreferencesView preferences, View view) {
+        super(context, preferences, new DefaultOverlayViewHolder(view));
+        shiftingGearingHelper = new ShiftingGearingHelper(context);
         buzzerTracking = new BuzzerTracking();
         handler = new Handler(Looper.getMainLooper());
 

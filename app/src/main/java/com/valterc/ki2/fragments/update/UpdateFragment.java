@@ -1,6 +1,5 @@
 package com.valterc.ki2.fragments.update;
 
-import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.SpannableStringBuilder;
@@ -258,14 +257,6 @@ public class UpdateFragment extends Fragment {
         if (updateStatus == UpdateStatus.UPDATING) {
             viewModel.cancelUpdate();
         }
-    }
-
-    public boolean isUpdateIntent(Intent intent) {
-        return viewModel.isUpdateIntent(intent);
-    }
-
-    public void onUpdateIntent(Intent intent) {
-        viewModel.onUpdateIntent(getContext(), intent);
     }
 
     public void checkForUpdates() {
