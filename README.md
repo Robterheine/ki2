@@ -2,9 +2,62 @@
 
 Ki2 is an extension for Hammerhead Karoo cycling computers. It is a companion app for electronic shifting groupsets produced by a Japanese company.
 
-This repository (`Robterheine/ki2`) is a GPL-3.0 fork of [valterc/ki2](https://github.com/valterc/ki2) adding a Karoo 3 native dark UI, Di2 smartphone media controls, touchscreen Rain Lock, direct ANT+ Bike Light control, and Karoo extension action bridging.
+This repository (`Robterheine/ki2`) is a GPL-3.0 fork of [valterc/ki2](https://github.com/valterc/ki2) focused on Hammerhead Karoo 3 ergonomics, extra Di2 hood-switch integrations (media controls, Rain Lock, direct ANT+ Bike Lights, and Karoo extension bridging), and comprehensive reliability and security hardening.
 
 [![Validate workflow](https://github.com/Robterheine/ki2/actions/workflows/android-validate.yml/badge.svg?branch=main)](https://github.com/Robterheine/ki2/actions/workflows/android-validate.yml) [![Latest Release](https://img.shields.io/github/v/release/Robterheine/ki2?label=Latest%20Release)](https://github.com/Robterheine/ki2/releases/latest/)
+
+## What's Changed & Improved vs. Original `valterc/ki2`
+
+Compared to the upstream [valterc/ki2](https://github.com/valterc/ki2) repository, this fork includes all upstream shifting and wireless switch telemetry features (synced through `17.0-preview.1` / `#388`, `#392`, `#394`) plus the following additions and improvements:
+
+### 1. Native Karoo 3 Dark UI & Ergonomics
+- **Karoo 3 Carbon Dark Theme**: Redesigned activities, fragments, cards, dialogs, switches, and pill-style edge tabs using a high-contrast dark surface palette aligned with the native Karoo 3 interface and `IBM Plex Sans` / `IBM Plex Sans Condensed` typography.
+- **Glove-Friendly Touch Targets**: Standardized 56dp row/action targets across device management, settings, and dialogs, refined dark-theme battery color thresholds, and fixed the Update banner button height so it renders cleanly at 480×800 without clipping.
+- **Full Localization Parity**: All new features, alerts, and settings are translated in **English, Spanish, and Portuguese**.
+
+### 2. Di2 Media Controls (Bluetooth HID Smartphone Remote + Local Fallback)
+- **Control Music & Podcasts from the Hoods**: Map any Di2 switch gesture (single press, double press, hold) to **Play/Pause**, **Next Track**, **Previous Track**, **Volume Up**, or **Volume Down**.
+- **Bluetooth HID Phone Remote**: Emulates a standard Bluetooth HID Consumer Control remote (`SUBCLASS2_REMOTE_CONTROL` with 5 media keys only — cannot inject typed text) to control a paired smartphone directly from the Karoo, with silent local Karoo volume fallback when no Bluetooth phone is connected.
+- **Target Phone Selection & Safety**: Choose a specific paired phone or **Auto** (round-robin across bonded phones/computers, ignoring BLE-only sensors) under `Settings` > `Switches`; flushes key-up (`0x00`) on stop with 3× retry on failed key release and spaces repeated presses by 70 ms to prevent stuck volume keys. Includes a direct App Settings link if `BLUETOOTH_CONNECT` permission is permanently denied.
+
+### 3. Rain Lock (Touchscreen Lockout Shield)
+- **Block Accidental Rain Touches**: Toggle a full-screen transparent touch shield from a Di2 hood switch or Karoo Control Center (`BonusAction`) so water droplets cannot trigger accidental swipes or screen taps.
+- **Multitouch-Safe Unlock**: Routes all touch pointers (`ACTION_POINTER_DOWN`, active slider pointer tracking, and dp-scaled touch slop) through the overlay root so water resting on the screen cannot prevent tapping the top **Rain Lock** badge (`40dp` top margin, `48dp` target) or dragging the unlock slider.
+- **Unified Foreground Lifecycle**: Shares a single reference-counted foreground notification (`PROPERTY_SPECIAL_USE_FGS_SUBTYPE`) with the shifting overlay so unlocking Rain Lock cleanly removes the notification and exits foreground mode.
+
+> [!IMPORTANT]
+> **How to unlock Rain Lock (including without touch):**
+>
+> - Press your configured Di2 hood switch assigned to **Rain Lock**, or
+> - Toggle **Rain Lock** in Karoo Control Center / BonusActions, or
+> - Tap the **Rain Lock** badge at the top of the screen and drag the unlock slider (multitouch-safe even when water droplets sit on the display), or
+> - End the ride (Rain Lock automatically unlocks when the ride returns to Idle).
+
+### 4. Direct ANT+ Bike Light Control & Karoo Extension Bridge
+- **Direct ANT+ Bike Light Pairing & Commands**: Pair ANT+ Bike Light sensors directly in Ki2 and map Di2 hood buttons to **Toggle**, **Steady High**, **Steady Low**, **Flash**, **Cycle Mode**, and **Off**.
+- **Synchronized Multi-Light Group Toggle**: Pressing **Toggle** with multiple connected lights (e.g., front + rear) turns all lights **Off** if any light is currently on, or turns all **On** (`TURN_ON`) if all are off — avoiding out-of-phase front/rear flipping.
+- **Safe Coexistence with Karoo Light Networks**: Stops sending unsolicited passive Page 33 Connect packets; holds early button presses until the first Page 1 status page arrives; targets the light's existing network index without renumbering it; and ignores secondary sub-light status pages.
+- **Confirmed Light-Status Alerts**: Waits up to 2.5 s for an echoed Page 1 sequence confirmation from the light(s) before showing the confirmed mode alert, and clearly notifies when a command is unconfirmed or only partially confirmed across multiple lights.
+- **Karoo Extension & `LightONKaroo` Bridge**: Map Di2 hood buttons to installed `karoo-ext` BonusActions or allowlisted `LightONKaroo` broadcast actions, backed by cached async extension discovery (exported/enabled verification), idle auto-unbind, and one-shot rebind on disconnect.
+
+### 5. Reliability, ANT+ Transport & Ride-Safety Hardening
+- **No Dropped ANT+ Light Commands**: Fixed `TransportHandler` acknowledged-transfer handling so rapid button presses, send exceptions, and radio failures preserve queued commands cleanly; added a 2.5 s in-flight ACK watchdog timeout so stalled transfers never wedge subsequent commands.
+- **Shifting-First ANT+ Channel Priority & Recovery**: Connects Di2/shifting channels before ANT+ Bike Lights (with immediate trigger once shifting settles and a 5 s fallback); pressing a light button immediately retries disconnected enabled lights, and closed ANT+ devices probe periodically every 60 s.
+- **ANT+ Scanner & Debug Recorder Fixes**: Confined `AntScanner` state to the main looper with targeted callback removal so back-to-back stop/start works reliably; added `AntBikeLightProfileHandler` to `AntDebugRecorder` tags, replaced shared `SimpleDateFormat` with `DateTimeFormatter`, and pinned the recording preference listener.
+- **Data Fields, Overlays & Lifecycle Stability**:
+  - Eliminated unbounded `RemoteViews` bitmap action accumulation in `RenderedVisualDataType` during long rides.
+  - Converted gearing text data fields (`GearsIndex`, `GearsSize`, `GearRatio`, `Front/Rear Gear`, `ShiftingMode`) to cancelled `MutableStateFlow` pipelines so updates cannot arrive out of order.
+  - Cleared cached gear state at ride end in `ShiftCountHandler` to prevent phantom shift counts on the next ride.
+  - Decoupled overlay views from `Ki2ExtensionContext`, null-guarded overlay window refreshes, fixed `ServiceClient` scan teardown and rebind deduplication, cleared `currentDeviceId` when no devices remain, and standardized `onStart`/`onStop` service binding across device fragments.
+  - Made Switch Settings non-intrusive by moving Rain Lock overlay prompts and audio previews to change listeners and sharing one service connection + async extension lookup across all switch rows.
+  - Fixed thread-safety races across `ShiftingDevice`, `KarooSensorDeviceTracking`, `AntDeviceConnection`, `AntConnectionManager`, preference stores, and device ViewModels.
+
+### 6. Security, In-App Updater & Build Supply-Chain Hardening
+- **IPC & Manifest Lockdown**: Marked `Ki2Service`, `SettingsActivity`, and `ChangeShiftModeReceiver` non-exported; enforced same-UID checks on `IKi2Service` Binder calls and system/Hammerhead caller verification on `onBonusAction()`; replaced spoofable `RIDE_STOP` broadcasts with Karoo `RideState.Idle` and rate-limited reconnect broadcasts; gated mock shifting behind `BuildConfig.DEBUG`; disabled `allowBackup` and removed unused `RECEIVE_BOOT_COMPLETED`.
+- **Hardened In-App Updater**: Separated `PackageInstaller` callbacks into a non-exported `UpdateStatusActivity` that verifies the active session ID and resolves confirmation Intents strictly to system activities (stripping URI grant flags); ignored untrusted Intent extras in `UpdateActivity`; restricted `DownloadPackageTask` to HTTPS `github.com/Robterheine/ki2/releases/download/` (with validated `*.githubusercontent.com` redirects), connect/read timeouts, a 50 MB size limit, fixed internal cache filename, and partial-file cleanup; fixed `UpdateStateStore.updateFailed()` persistence and shut down updater ViewModel executors in `onCleared()`.
+- **CI, Supply Chain & Automated Tests**: Pinned GitHub Actions to commit SHAs, added verified Gradle wrapper SHA-256 checksum (`distributionSha256Sum`), removed unused JitPack repository, stripped signing/ANT secrets from pull-request validation builds, fixed release workflow tag checkout and shell/XML quoting, and added **22 new JVM JUnit 5 unit tests** covering ANT+ bike-light transport scenarios, multi-light group toggle, updater URL validation, installer verification, and Karoo sensor tracking.
+
+---
 
 ## Screenshots
 
@@ -15,33 +68,15 @@ This repository (`Robterheine/ki2`) is a GPL-3.0 fork of [valterc/ki2](https://g
 ![Ride elements](media/image_5.png?raw=true "Ride elements")
 ![Overlay](media/overlay.gif?raw=true "Overlay")
 
-## Features
-
-### Core Ki2 features (from upstream [valterc/ki2](https://github.com/valterc/ki2))
+## Core Ki2 Features (from upstream [valterc/ki2](https://github.com/valterc/ki2))
 
 - Pair and connect to electronic shifting groupsets
 - Integrate shifting information and wireless switch batteries with native Karoo elements (`TYPE_DI2`)
 - Control Karoo screens and trigger actions from the shifting buttons
 - Change shifting mode
-- Overlay shifting information on top of the ride display
+- Overlay shifting information (including wireless switch battery levels) on top of the ride display
 - Receive notifications when shifting battery is low
 - Audio alerts before upcoming synchro shift, when reaching shifting limits or when shifting into a specific rear gear
-
-### Additional features in this fork
-
-- **Karoo 3 Native Dark UI**: High-contrast dark surfaces, Karoo 3 accent/typography styling, and glove-friendly 56dp touch targets
-- **Di2 Media Controls (Bluetooth HID & local fallback)**: Map Di2 hood switches to Play/Pause, Next/Previous Track, and Volume Up/Down on a paired smartphone over Bluetooth HID (with selectable target phone under `Settings` > `Switches`), falling back to local Karoo volume when no Bluetooth phone is connected
-- **Rain Lock (Touchscreen Lockout)**: Lock the touchscreen during heavy rain via a Di2 hood switch or Karoo Control Center to prevent raindrops from registering false touches
-- **Direct ANT+ Bike Light Control**: Pair ANT+ Bike Light sensors directly in Ki2 and trigger Toggle (synchronized multi-light group toggle), High, Medium, Low, Flash, or Off commands from Di2 hood switches with confirmed light-status alerts
-- **Karoo Extension & LightONKaroo Bridge**: Map Di2 hood switches to installed Karoo extension BonusActions or `LightONKaroo` actions
-
-> [!IMPORTANT]
-> **How to unlock Rain Lock (including without touch):**
->
-> - Press your configured Di2 hood switch assigned to **Rain Lock**, or
-> - Toggle **Rain Lock** in Karoo Control Center / BonusActions, or
-> - Tap the **Rain Lock** badge at the top of the screen and drag the unlock slider (multitouch-safe even when water droplets sit on the display), or
-> - End the ride (Rain Lock automatically unlocks when the ride returns to Idle).
 
 > [!NOTE]
 > The following features require the Ki2 shifting devices to be added to Karoo as extension sensors:
