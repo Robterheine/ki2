@@ -59,15 +59,6 @@ Compared to the upstream [valterc/ki2](https://github.com/valterc/ki2) repositor
 
 ---
 
-## Screenshots
-
-![Ki2 main application](media/image_1.png?raw=true "Ki2 main application")
-![Device information](media/image_2.png?raw=true "Device information")
-![Device information](media/image_3.png?raw=true "Device information")
-![Ki2 settings](media/image_4.png?raw=true "Ki2 settings")
-![Ride elements](media/image_5.png?raw=true "Ride elements")
-![Overlay](media/overlay.gif?raw=true "Overlay")
-
 ## Core Ki2 Features (from upstream [valterc/ki2](https://github.com/valterc/ki2))
 
 - Pair and connect to electronic shifting groupsets
